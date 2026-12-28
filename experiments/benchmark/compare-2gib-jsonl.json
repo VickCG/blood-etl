@@ -1,0 +1,136 @@
+{
+ "environment": {
+  "kernel": "6.8.0-155-generic",
+  "cpus": 2,
+  "memory": "MemTotal:        4003728 kB",
+  "memory_max": "512M",
+  "cpu_quota": "100%",
+  "cpu_max_in_scope": "100000 100000",
+  "duckdb": "v1.4.3 (Andium) d1dc88f950",
+  "sling": "Version: 1.6.10",
+  "blood_etl_sha256": "438ffe0db88157c2170e4105c8bf5c3c3cd10dd61cf22e7c7e7c8b314bdd7bec",
+  "seed": 20261228,
+  "duckdb_settings": "threads=1, memory_limit=384MB",
+  "sling_settings": "GOMAXPROCS=1",
+  "order": "rotated each round",
+  "page_cache": "dropped before every run"
+ },
+ "input": {
+  "rows": 8977353,
+  "digest": "5530bb651694c1c5498c6bb18051cf6cff7a84c88b06c771b3049c881f715102",
+  "bytes": {
+   "jsonl": 2147483816,
+   "csv": 1815312597
+  }
+ },
+ "runs": [
+  {
+   "workload": "jsonl",
+   "tool": "blood",
+   "run": 0,
+   "output": "match",
+   "exit": 0,
+   "seconds": 108.26,
+   "sync_seconds": 0.01,
+   "user_seconds": 46.98,
+   "system_seconds": 5.65,
+   "rss_kib": 4864,
+   "load_before": 1.31,
+   "output_bytes": 2111574404
+  },
+  {
+   "workload": "jsonl",
+   "tool": "duckdb",
+   "run": 0,
+   "output": "match",
+   "exit": 0,
+   "seconds": 53.59,
+   "sync_seconds": 0.96,
+   "user_seconds": 34.9,
+   "system_seconds": 10.77,
+   "rss_kib": 68608,
+   "load_before": 1.4,
+   "output_bytes": 2111574404
+  },
+  {
+   "workload": "jsonl",
+   "tool": "duckdb",
+   "run": 1,
+   "output": "match",
+   "exit": 0,
+   "seconds": 33.37,
+   "sync_seconds": 0.83,
+   "user_seconds": 21.19,
+   "system_seconds": 7.04,
+   "rss_kib": 68352,
+   "load_before": 1.04,
+   "output_bytes": 2111574404
+  },
+  {
+   "workload": "jsonl",
+   "tool": "blood",
+   "run": 1,
+   "output": "match",
+   "exit": 0,
+   "seconds": 160.56,
+   "sync_seconds": 0.01,
+   "user_seconds": 63.24,
+   "system_seconds": 8.98,
+   "rss_kib": 4736,
+   "load_before": 1.21,
+   "output_bytes": 2111574404
+  },
+  {
+   "workload": "jsonl",
+   "tool": "blood",
+   "run": 2,
+   "output": "match",
+   "exit": 0,
+   "seconds": 167.21,
+   "sync_seconds": 0.01,
+   "user_seconds": 68.23,
+   "system_seconds": 10.64,
+   "rss_kib": 4864,
+   "load_before": 1.6,
+   "output_bytes": 2111574404
+  },
+  {
+   "workload": "jsonl",
+   "tool": "duckdb",
+   "run": 2,
+   "output": "match",
+   "exit": 0,
+   "seconds": 34.7,
+   "sync_seconds": 1.1,
+   "user_seconds": 22.92,
+   "system_seconds": 7.64,
+   "rss_kib": 68352,
+   "load_before": 1.43,
+   "output_bytes": 2111574404
+  }
+ ],
+ "summary": [
+  {
+   "workload": "jsonl",
+   "tool": "blood",
+   "runs": 3,
+   "correct": 3,
+   "median_seconds": 160.56,
+   "min_seconds": 108.26,
+   "max_seconds": 167.21,
+   "median_with_sync": 160.57,
+   "max_rss_kib": 4864
+  },
+  {
+   "workload": "jsonl",
+   "tool": "duckdb",
+   "runs": 3,
+   "correct": 3,
+   "median_seconds": 34.7,
+   "min_seconds": 33.37,
+   "max_seconds": 53.59,
+   "median_with_sync": 35.8,
+   "max_rss_kib": 68608
+  }
+ ]
+}

@@ -26,6 +26,8 @@ Proposed on 2026-12-28, in priority order. Items 1–3 come before the first rel
 | 5 | `verify` command. First check output parts against the checkpoint, later compare source and destination by key | Edited, truncated and missing parts are detected without changing any file |
 | 6 | Run a real workload now instead of waiting for days 76–90, using data the project has permission to use | Failures and manual interventions are recorded. No production data or customer identifiers enter the repository |
 
+Status of item 4 on 2026-12-28: the [first comparison](docs/benchmarks.md) found DuckDB 2 to 5 times faster, so the README makes no performance claim.
+
 Later candidates:
 
 - Range checks on typed columns.
