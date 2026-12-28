@@ -13,6 +13,25 @@ These milestones are targets. Correctness and reproducible builds take priority 
 | 61–75 | Prepare the first release candidate | Reproducible build, offline smoke test, dependency notices and published limitations |
 | 76–90 | Evaluate pilot feedback | Record manual interventions, prioritize recurring failures and decide release scope |
 
+## Next additions
+
+Proposed on 2026-12-28, in priority order. Items 1–3 come before the first release candidate.
+
+| Order | Addition | Evidence |
+| --- | --- | --- |
+| 1 | Load into table columns in PostgreSQL and SQLite. Today `pg-load` writes only `(id, payload jsonb)` | Null, empty and zero stay distinct, a replay changes nothing and a type mismatch commits nothing. Current loads behave as before |
+| 2 | Simpler plan format: one entry per column with defaults, and source and destination in one file | One command loads CSV into PostgreSQL, interrupted runs resume safely and existing plan versions still run |
+| 3 | Installable release: prebuilt Linux x86-64 binary, short quickstart, CI that builds and tests the Blood code, and `main` updated from `dev` | The quickstart works on a clean machine with the published binary. Runtime dependencies are listed |
+| 4 | Speed benchmark against DuckDB and Sling | Same input, hardware and memory limit, with raw results kept. The README claims high performance only if the results support it |
+| 5 | `verify` command. First check output parts against the checkpoint, later compare source and destination by key | Edited, truncated and missing parts are detected without changing any file |
+| 6 | Run a real workload now instead of waiting for days 76–90, using data the project has permission to use | Failures and manual interventions are recorded. No production data or customer identifiers enter the repository |
+
+Later candidates:
+
+- Range checks on typed columns.
+- An option to keep the raw row in reject files, with private access and a retention rule.
+- Incremental reads by `updated_at`, after late-data and delete behavior is defined.
+
 ## First-party packages
 
 Replace hand-written or external parts with official Blood packages one at a time, after the replacement passes compatibility tests against the current behaviour.
