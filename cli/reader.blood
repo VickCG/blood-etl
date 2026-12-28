@@ -1,0 +1,51 @@
+namespace etl
+
+// The persisted cursor counts consumed bytes, excluding unread buffered data.
+pub struct Cursor {
+    pub offset: u64
+    pub pos: u64
+    pub buf: std.bytes.Bytes
+}
+
+fn next_record(fd: std.os.Fd, mut cursor: Cursor, csv: bool) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
+    let line = std.bytes.Bytes.new()
+    let quoted = false
+    let field_start = true
+    let closing = false
+    loop {
+        if cursor.pos == cursor.buf.len() {
+            cursor.buf.clear()
+            cursor.pos = 0
+            if std.sys.Fs.read_at(fd, cursor.offset, 65536, mut cursor.buf)? == 0 {
+                if quoted { fail Conflict {} }
+                if line.len() == 0 { return .None }
+                return .Some(line.to_str()?)
+            }
+        }
+        let b = cursor.buf.byte(cursor.pos)
+        cursor.pos += 1
+        cursor.offset += 1
+        if csv {
+            if b == 34 {
+                if quoted {
+                    quoted = false
+                    closing = true
+                } else if field_start || closing {
+                    quoted = true
+                    closing = false
+                }
+            } else {
+                closing = false
+            }
+            field_start = !quoted && b == 44
+        }
+        if !quoted && b == 10 {
+            if line.len() > 0 && line.byte(line.len() - 1) == 13 {
+                return .Some(line.to_str_range(0, line.len() - 1)?)
+            }
+            return .Some(line.to_str()?)
+        }
+        if line.len() >= 1_048_576 { fail Conflict {} }
+        line.push_byte(b)
+    }
+}

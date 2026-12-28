@@ -1,0 +1,127 @@
+namespace etl
+
+@derive(std.Json)
+pub struct Column {
+    pub field: str
+    pub alias: str
+    pub trim: bool
+    pub required: bool
+}
+
+@derive(std.Json)
+pub struct Plan {
+    pub version: u64
+    pub input: str
+    pub directory: str
+    pub format: str
+    pub output: str
+    pub columns: Vec<Column>
+}
+
+pub struct InvalidPlan {}
+
+fn valid_format(s: str) -> bool { s == "csv" || s == "jsonl" }
+
+fn load_plan(path: str) -> Plan needs { std.sys.Fs } fails { InvalidPlan } {
+    try {
+        parse_plan(path)?
+    } catch {
+        _ => { fail InvalidPlan {} }
+    }
+}
+
+fn parse_plan(path: str) -> Plan needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, InvalidPlan } {
+    if std.sys.Fs.stat(path)?.len > 16384 { fail InvalidPlan {} }
+    let raw = std.sys.Fs.read_text(path)?
+    let doc = std.json.Doc.parse(raw)?
+    let plan = std.json.decode<Plan>(raw)?
+    if doc.root().len() != 6 || plan.version != 1 || !valid_format(plan.format) || !valid_format(plan.output) { fail InvalidPlan {} }
+    if plan.input == "" || plan.directory == "" || plan.columns.len() == 0 || plan.columns.len() > 64 { fail InvalidPlan {} }
+    if doc.root().get("columns") is .Some(cols) {
+        for i in 0..plan.columns.len() {
+            if cols.at(i) is .Some(col) {
+                if col.len() != 4 { fail InvalidPlan {} }
+            } else { fail InvalidPlan {} }
+            if plan.columns[i].field == "" || plan.columns[i].alias == "" { fail InvalidPlan {} }
+            for j in 0..i {
+                if plan.columns[i].alias == plan.columns[j].alias || plan.columns[i].field == plan.columns[j].field { fail InvalidPlan {} }
+            }
+        }
+    } else { fail InvalidPlan {} }
+    plan
+}
+
+// CSV fields are positional. A quote after a closing quote escapes it.
+fn csv_fields(line: str, count: u64) -> Option<Vec<str>> {
+    let values: Vec<str> = []
+    let field = std.bytes.Bytes.new()
+    let quoted = false
+    let closed = false
+    for i in 0..std.text.len(line) {
+        let b = std.text.byte(line, i)
+        if b == 34 {
+            if quoted {
+                quoted = false
+                closed = true
+            } else if closed {
+                field.push_byte(34)
+                closed = false
+                quoted = true
+            } else if field.len() == 0 {
+                quoted = true
+            } else { return .None }
+        } else if b == 44 && !quoted {
+            if values.len() + 1 >= count { return .None }
+            values.push(field.clone().into_str_lossy())
+            field.clear()
+            closed = false
+        } else {
+            if closed { return .None }
+            field.push_byte(b)
+        }
+    }
+    if quoted || values.len() + 1 != count { return .None }
+    values.push(field.into_str_lossy())
+    .Some(values)
+}
+
+fn project_record(line: str, plan: Plan) -> Option<str> {
+    let values: Vec<str> = []
+    if plan.format == "csv" {
+        if csv_fields(line, plan.columns.len()) is .Some(fields) {
+            values = fields
+        } else { return .None }
+    } else {
+        try {
+            let doc = std.json.Doc.parse(line)?
+            let root = doc.root()
+            if !root.is_object() { return .None }
+            for i in 0..plan.columns.len() {
+                if root.get(plan.columns[i].field) is .Some(node) {
+                    if node.as_str() is .Some(s) { values.push(s) }
+                    else { return .None }
+                } else { return .None }
+            }
+        } catch { _ => { return .None } }
+    }
+    let data = std.bytes.Bytes.new()
+    let json = plan.output == "jsonl"
+    if json { data.push_str("{") }
+    for i in 0..values.len() {
+        let value = values[i].clone()
+        if plan.columns[i].trim { value = std.text.trim(value) }
+        if plan.columns[i].required && value == "" { return .None }
+        if i > 0 { data.push_str(",") }
+        if json {
+            data.push_str(std.json.encode(plan.columns[i].alias))
+            data.push_str(":")
+            data.push_str(std.json.encode(value))
+        } else {
+            data.push_str("\"")
+            data.push_str(std.text.replace(value, "\"", "\"\""))
+            data.push_str("\"")
+        }
+    }
+    if json { data.push_str("}") }
+    .Some(data.into_str_lossy())
+}

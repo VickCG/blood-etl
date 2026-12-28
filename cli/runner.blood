@@ -1,0 +1,113 @@
+namespace etl
+
+@derive(std.Json)
+pub struct Progress {
+    pub version: u64
+    pub source: str
+    pub plan_id: u64
+    pub offset: u64
+    pub parts: u64
+    pub rows: u64
+    pub rejected: u64
+    pub checksum: u64
+    pub seal: u64
+    pub complete: bool
+}
+
+// Detect accidental cursor edits independently of the part checksum.
+fn state_seal(p: Progress) -> u64 {
+    let data = std.bytes.Bytes.new()
+    data.push_str("${p.version}:${p.source}:${p.plan_id}:${p.offset}:${p.parts}:${p.rows}:${p.rejected}:${p.checksum}:${p.complete}")
+    std.hash.xxh64(data.view_of(), 0)
+}
+
+fn checkpoint(path: str, state: Progress) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(std.json.encode(state))
+    std.sys.Fs.write_durable(path, bytes.view_of(), .Stable)?
+}
+
+fn read_progress(path: str) -> Progress needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
+    if std.sys.Fs.stat(path)?.len > 4096 { fail Conflict {} }
+    let p = std.json.decode<Progress>(std.sys.Fs.read_text(path)?)?
+    if p.seal != state_seal(p.clone()) { fail Conflict {} }
+    if p.version != 2 || p.parts > p.rows || p.rows > p.offset || p.rejected > p.rows { fail Conflict {} }
+    if p.parts == 0 && (p.offset != 0 || p.checksum != 0) { fail Conflict {} }
+    p
+}
+
+fn verify_file(path: str, seed: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, Conflict } {
+    if std.sys.Fs.stat(path)?.len > 10_485_760 { fail Conflict {} }
+    let data = std.bytes.Bytes.new()
+    std.sys.Fs.read_into(path, mut data)?
+    std.hash.xxh64(data.view_of(), seed)
+}
+
+fn execute(plan: Plan) -> Progress needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
+    let dir = plan.directory.clone()
+    let ext = plan.output.clone()
+    let lock = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+    let fd = std.sys.Fs.open(plan.input, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let info = std.sys.Fs.stat_fd(fd)?
+    if !(info.kind is .File) { fail Conflict {} }
+    let source = "${info.dev}:${info.inode}:${info.len}:${info.changed.ns}"
+    let encoded = std.bytes.Bytes.new()
+    encoded.push_str(std.json.encode(plan.clone()))
+    let key = std.hash.xxh64(encoded.view_of(), 0)
+    let path = "$dir/manifest.json"
+    let p = Progress { version: 2, source: source.clone(), plan_id: key, offset: 0, parts: 0, rows: 0, rejected: 0, checksum: 0, seal: 0, complete: false }
+    if std.sys.Fs.exists(path)? {
+        p = read_progress(path)?
+        if p.source != source || p.plan_id != key || p.offset > info.len { fail Conflict {} }
+        let digest: u64 = 0
+        for i in 0..p.parts {
+            digest = verify_file("$dir/part-$i.$ext", digest)?
+            digest = verify_file("$dir/reject-$i.jsonl", digest)?
+        }
+        if digest != p.checksum { fail Conflict {} }
+        if p.complete && p.offset != info.len { fail Conflict {} }
+    } else {
+        if std.sys.Fs.list(dir)?.len() != 0 { fail Conflict {} }
+        p.seal = state_seal(p.clone())
+        checkpoint(path, p.clone())?
+    }
+    let cursor = Cursor { offset: p.offset, pos: 0, buf: std.bytes.Bytes.new() }
+    while cursor.offset < info.len {
+        let good = std.bytes.Bytes.new()
+        let bad = std.bytes.Bytes.new()
+        let start = cursor.offset
+        while good.len() + bad.len() < 1048576 && cursor.offset < info.len {
+            if next_record(fd, mut cursor, plan.format == "csv")? is .Some(line) {
+                p.rows += 1
+                if project_record(line, plan.clone()) is .Some(value) {
+                    good.push_str(value)
+                    good.push_byte(10)
+                } else {
+                    p.rejected += 1
+                    bad.push_str("${p.rows}\n")
+                }
+            } else { fail Conflict {} }
+        }
+        if cursor.offset <= start || cursor.offset > info.len { fail Conflict {} }
+        let i = p.parts
+        std.sys.Fs.write_durable("$dir/part-$i.$ext", good.view_of(), .Stable)?
+        std.sys.Fs.write_durable("$dir/reject-$i.jsonl", bad.view_of(), .Stable)?
+        p.checksum = std.hash.xxh64(good.view_of(), p.checksum)
+        p.checksum = std.hash.xxh64(bad.view_of(), p.checksum)
+        p.offset = cursor.offset
+        p.parts += 1
+        p.seal = state_seal(p.clone())
+        checkpoint(path, p.clone())?
+    }
+    let end = std.sys.Fs.stat(plan.input)?
+    if end.inode != info.inode || end.changed.ns != info.changed.ns || end.len != info.len || end.dev != info.dev { fail Conflict {} }
+    if !p.complete {
+        p.complete = true
+        p.seal = state_seal(p.clone())
+        checkpoint(path, p.clone())?
+    }
+    p
+}

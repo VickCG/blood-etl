@@ -2,7 +2,7 @@
 
 High-performance ETL in a single binary. No infrastructure required.
 
-**Status: experimental.** The [native JSONL CLI](cli/README.md) runs on Linux x86-64 with Blood 0.0.25. It supports a fixed schema and restart by replay. The tagline describes the project goal.
+**Status: experimental.** The [native CSV and JSONL CLI](cli/PIPELINES.md) runs on Linux x86-64 with Blood 0.0.25. It supports configurable string projections and checkpoint recovery by byte offset. The tagline describes the project goal.
 
 The first use case is exporting a file larger than available memory on a small Linux machine. If the job stops halfway through, the next run should resume from the last durable batch. A successful export must preserve valid duplicate rows and account for every rejected record.
 
@@ -13,7 +13,7 @@ The first use case is exporting a file larger than available memory on a small L
 3. Write local output parts and publish a durable checkpoint.
 4. Interrupt a run and compare its resumed output with an uninterrupted reference run.
 
-CSV, Parquet and read-only PostgreSQL snapshots follow the initial file pipeline. The [roadmap](ROADMAP.md) lists the proposed acceptance tests.
+Parquet and read-only PostgreSQL snapshots follow the initial file pipeline. The [roadmap](ROADMAP.md) lists the proposed acceptance tests.
 
 ## Contributing
 

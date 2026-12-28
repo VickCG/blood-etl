@@ -1,4 +1,6 @@
-# Native JSONL runner
+# Legacy fixed-schema JSONL runner
+
+For configurable CSV and JSONL jobs, see [configured pipelines](PIPELINES.md). The instructions below use version 1 manifests.
 
 Linux x86-64, Blood 0.0.25. From this directory, build and run the tests with a disposable executable outside the source tree.
 
