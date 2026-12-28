@@ -63,7 +63,7 @@ An export directory belongs to one append-only source. The first run publishes a
 
 Readers consume only part-0.jsonl through part-(parts minus one).jsonl referenced by watermark.json. An empty run adds no part. A single writer locks the directory, verifies the state seal and rescans prior output checksums before requesting new rows. The checksum protects against accidental file changes. Verification cost grows with existing output. PostgreSQL identity uses connection settings and table name. SQLite identity uses device and inode. Begin a new directory after a restore or table replacement.
 
-The client writes a private pending file. Blood checks row order and sizes, syncs the file, renames it, syncs the directory and finally publishes a durable watermark. A failed delta restarts from the previous id. An orphan at the next part index can be replaced. Pending files left by an interrupted client are outside the committed export and may be removed after all writers exit. Keep space for the entire pending delta. The line limit is checked after client export.
+The client writes a private pending file. Blood checks row order and sizes, syncs the file, renames it, syncs the directory and finally publishes a durable watermark. A failed delta restarts from the previous id. An orphan at the next part index can be replaced. A failed run removes its pending file, or prints `W_CLEANUP` to stderr if it cannot. A killed run can leave one behind. The next export removes it after locking the directory and verifying the watermark, so a refused directory stays unchanged. Keep space for the entire pending delta. The line limit is checked after client export.
 
 Parquet stores a BIGINT id and a UTF-8 payload containing the entire JSON object. This preserves heterogeneous records without sampling to infer business columns. The command refuses to replace rows.parquet. DuckDB uses one thread and a 128 MB internal memory setting. External client memory is separate from the Blood process.
 
@@ -72,6 +72,8 @@ Parquet stores a BIGINT id and a UTF-8 payload containing the entire JSON object
 Success prints JSON and returns zero. Invalid connector settings return 2. Other failures return 1. Client and engine diagnostics are suppressed to keep credentials and source data out of CLI logs. External client invocations have a 300-second timeout. Only psql exit status 2 triggers up to three retries with 250, 500 and 1000 ms delays. A disconnected load can have an ambiguous commit outcome. Replays require an idempotent target.
 
 Run `python3 connector_test.py ./blood-etl` from cli after building the executable. Install PostgreSQL server tools including initdb and pg_ctl, psql and the DuckDB CLI on PATH, and PyArrow for independent file verification. Python's sqlite3 module reads the SQLite output independently. Run as an unprivileged user. The test creates and stops its own temporary PostgreSQL cluster on a private Unix socket. It does not use an application database.
+
+Run `python3 pending_export_test.py ./blood-etl` to check that failed exports leave no pending files. It needs no PostgreSQL server.
 
 ### Local smoke measurements
 
