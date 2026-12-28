@@ -13,7 +13,7 @@ The first use case is exporting a file larger than available memory on a small L
 3. Write local output parts and publish a durable checkpoint.
 4. Interrupt a run and compare its resumed output with an uninterrupted reference run.
 
-The optional [PostgreSQL, SQLite and Parquet connectors](cli/CONNECTORS.md) use external clients. The [roadmap](ROADMAP.md) lists the proposed acceptance tests.
+SQLite transfers are built into the executable. The optional [PostgreSQL and Parquet connectors](cli/CONNECTORS.md) use external clients. The [roadmap](ROADMAP.md) lists the proposed acceptance tests.
 
 ## Contributing
 

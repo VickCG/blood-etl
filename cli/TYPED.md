@@ -1,18 +1,19 @@
 # Typed pipelines (experimental)
 
-Run the following in cli on Linux with Blood 0.0.25. The optional YAML conversion and typed integration tests require Python 3 and PyYAML (tested with 6.0.1). The executable itself reads JSON and runs without Python.
+Run the following in cli on Linux with Blood 0.0.25. The executable reads JSON and YAML plans and runs without Python. The typed integration tests require Python 3.
 
 ```sh
 work=$(mktemp -d)
+blood pkg fetch
 blood test
 blood build --release -o "$work/blood-etl"
 python3 typed_test.py "$work/blood-etl"
-python3 yaml_plan.py < example.yaml > "$work/plan.json"
+cp example.yaml "$work/plan.yaml"
 cd "$work"
 mkdir out
 printf 'active,price,name\ntrue,1.25, abc \nfalse,0,xyz\n' > stores.csv
-./blood-etl validate plan.json
-./blood-etl run plan.json
+./blood-etl validate plan.yaml
+./blood-etl run plan.yaml
 ./blood-etl inspect out
 cat out/part-0.jsonl
 ```
@@ -21,7 +22,7 @@ The result is one row, `{"store":"ABC","price":1.25,"active":true}`. The second 
 
 ## Contract
 
-See [the complete example](example.yaml). The outer object contains plan, header and rules. Use version 2 inside plan. The six fields inside plan follow the [original contract](PIPELINES.md) with JSONL output only. Rules correspond to columns by index. Limit plans to 16 KiB. Paths resolve against the working directory.
+See [the complete example](example.yaml). A plan path ending in .yaml or .yml is read as YAML, any other path as JSON. The outer object contains plan, header and rules. Use version 2 inside plan. The six fields inside plan follow the [original contract](PIPELINES.md) with JSONL output only. Rules correspond to columns by index. Limit plans to 16 KiB. Paths resolve against the working directory.
 
 - Set header explicitly. With CSV and header enabled, the first logical record must contain exactly the configured field names once each, in any order. Header names are case sensitive. Header validation occurs on run. Row numbers exclude the header. With header disabled CSV remains positional. JSONL requires header false.
 - Each rule specifies kind (string, integer, float or boolean), casing (keep, upper or lower), fallback and equals. Use keep for non-string columns. Use JSON null to disable fallback or equals. Otherwise supply a string literal to cast, including quoted numeric or boolean values in YAML.
@@ -29,7 +30,7 @@ See [the complete example](example.yaml). The outer object contains plan, header
 - Trim runs before the required check. Required rejects null or empty values. Integer uses signed 64-bit conversion. Float uses binary64 and can round decimals. Boolean accepts true and false only. Invalid casts reject the row. Casing applies to strings.
 - Enabled equals checks compare encoded values after conversion and casing. Use normalized filter literals. All checks must pass. A failed cast takes precedence over filtering. No expression evaluator runs user code.
 - A typed reject is a JSON object with row, code and one-based configured column (zero for record-level failures). It contains no raw input. Exit 3 indicates completed output with rejects. Emitted rows equal rows minus rejected minus filtered.
-- The YAML helper rejects duplicate mapping keys, anchors, explicit tags and oversized input. Use quoted string literals to avoid YAML implicit scalar conversion. Check the helper exit status before running the generated JSON. Direct JSON is supported without conversion.
+- YAML plans use the official Blood yaml package with YAML 1.2 scalars. Duplicate keys, anchors, explicit tags, floats, multiple documents, more than 12 nesting levels and oversized input fail with E_PLAN. Unquoted yes, no, on, off and dates are strings, so a boolean setting needs true or false. Quote string literals to avoid implicit scalar conversion.
 
 ## State and compatibility
 

@@ -1,47 +1,63 @@
 namespace etl
 
-pub struct CsvField {
-    pub bytes: std.bytes.Bytes
-    pub is_quoted: bool
-    pub is_closed: bool
+const MASKED_CARRIAGE_RETURN: u8 = 254
+const MASKED_NEWLINE: u8 = 255
+
+fn mask_line_break(byte: u8) -> u8 {
+    if byte == CARRIAGE_RETURN { return MASKED_CARRIAGE_RETURN }
+    if byte == NEWLINE { return MASKED_NEWLINE }
+    byte
 }
 
-fn accept_quote(mut field: CsvField) -> bool {
-    if field.is_quoted {
-        field.is_quoted = false
-        field.is_closed = true
-        return true
-    }
-    if field.is_closed {
-        field.bytes.push_byte(QUOTE)
-        field.is_closed = false
-    } else if field.bytes.len() > 0 { return false }
+fn unmask_line_break(byte: u8) -> u8 {
+    if byte == MASKED_CARRIAGE_RETURN { return CARRIAGE_RETURN }
+    if byte == MASKED_NEWLINE { return NEWLINE }
+    byte
+}
 
-    field.is_quoted = true
-    true
+fn mask_record(line: str) -> std.bytes.Bytes {
+    let masked = std.bytes.Bytes.new()
+    for index in 0..std.text.len(line) {
+        masked.push_byte(mask_line_break(std.text.byte(line, index)))
+    }
+    masked
 }
 
 fn csv_fields(line: str, count: u64) -> Option<Vec<str>> {
-    let values: Vec<str> = []
-    let field = CsvField { bytes: std.bytes.Bytes.new(), is_quoted: false, is_closed: false }
+    if line == "" && count == 1 { return .Some([""]) }
+    let parsed: Option<Option<Vec<str>>> = try parse_fields(line, count)
+    if parsed is .Some(fields) { return fields }
+    .None
+}
 
-    for index in 0..std.text.len(line) {
-        if values.len() >= count { return .None }
-        let byte = std.text.byte(line, index)
-        if byte == QUOTE && !accept_quote(mut field) { return .None }
-        if byte == QUOTE { continue }
-        if byte == COMMA && !field.is_quoted {
-            values.push(std.mem.take(mut field.bytes).into_str_lossy())
-            field.is_closed = false
-            continue
-        }
-        if field.is_closed { return .None }
-        field.bytes.push_byte(byte)
+fn parse_fields(line: str, count: u64) -> Option<Vec<str>> fails { csv.Error, std.Malformed } {
+    let input = mask_record(line)
+    let options = csv.Options {
+        strict_quotes: true, max_fields_per_row: count, max_field_bytes: MAX_RECORD_BYTES
     }
+    let record = csv.OwnedRecord.new()
 
-    if field.is_quoted || values.len() + 1 != count { return .None }
-    values.push(field.bytes.into_str_lossy())
-    .Some(values)
+    if csv.parse_record(input.view_of(), 0, options, 1, mut record)? is .Some(row) {
+        if row.next != input.len() || record.len() != count { return .None }
+        return .Some(decode_fields(record)?)
+    }
+    .None
+}
+
+fn decode_fields(record: csv.OwnedRecord) -> Vec<str> fails { std.Malformed } {
+    let values: Vec<str> = []
+    for index in 0..record.len() {
+        values.push(decode_field(record.field(index))?)
+    }
+    values
+}
+
+fn decode_field(field: [u8]) -> str fails { std.Malformed } {
+    let decoded = std.bytes.Bytes.new()
+    for index in 0..field.len {
+        decoded.push_byte(unmask_line_break(field[index]))
+    }
+    decoded.to_str()?
 }
 
 fn index_header(names: Vec<str>) -> Map<str, u64> fails { Conflict } {
@@ -68,4 +84,10 @@ fn match_columns(columns: Vec<Column>, positions: Map<str, u64>) -> Vec<u64> fai
         } else { fail Conflict {} }
     }
     order
+}
+
+test "record boundaries stay with the reader, not the field parser" {
+    assert csv_fields("a\rb,c\nd", 2) == .Some(["a\rb", "c\nd"])
+    assert csv_fields("\"x\r\ny\",z", 2) == .Some(["x\r\ny", "z"])
+    assert csv_fields("\"x\"\r,z", 2) == .None
 }

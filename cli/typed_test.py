@@ -1,4 +1,4 @@
-"""Test typed plans, optional YAML conversion, filtering and recovery."""
+"""Test typed JSON and YAML plans, filtering and recovery."""
 import json
 from pathlib import Path
 import subprocess
@@ -6,12 +6,42 @@ import sys
 import tempfile
 import time
 
-from yaml_plan import compile_plan
+
+def example_plan():
+    columns = [dict(field=field, alias=alias, trim=True, required=True)
+               for field, alias in (("name", "store"), ("price", "price"), ("active", "active"))]
+    rules = [dict(kind=kind, casing=casing, fallback=None, equals=equals)
+             for kind, casing, equals in (("string", "upper", None), ("float", "keep", None),
+                                          ("boolean", "keep", "true"))]
+    plan = dict(version=2, input="stores.csv", directory="out", format="csv",
+                output="jsonl", columns=columns)
+    return dict(plan=plan, header=True, rules=rules)
+
+
+def check_yaml(exe, root):
+    example = Path(__file__).with_name("example.yaml").read_text()
+    config = root / "plan.yaml"
+
+    def validate(text, code):
+        config.write_text(text)
+        proc = subprocess.run([exe, "validate", config], cwd=root, capture_output=True, timeout=30)
+        assert proc.returncode == code, (proc.returncode, proc.stderr, text[:200])
+
+    validate(example, 0)
+    validate(json.dumps(example_plan()), 0)
+    rejected = [example + "header: false\n", example + "---\nx: 1\n", example + "#" * 16384,
+                example.replace("kind: string", "kind: &kind string"),
+                example.replace("kind: string", "kind: !!str string"),
+                example.replace("version: 2", "version: 2.0"),
+                example.replace("trim: true", "trim: yes", 1), "- 1\n", ""]
+    for text in rejected:
+        validate(text, 2)
+    config.write_text(example)
 
 
 def test(root):
     exe = Path(sys.argv[1]).resolve()
-    plan = json.loads(compile_plan(Path(__file__).with_name("example.yaml").read_bytes()))
+    plan = example_plan()
     config = root / "plan.json"
 
     def run(code, action="run"):
@@ -21,12 +51,7 @@ def test(root):
         if code in (0, 3):
             return json.loads(proc.stdout)
 
-    for raw in [b"x: 1\nx: 2", b"x: &ref []", b"x: !foo abc", b"x: " + b"a" * 16384]:
-        try:
-            compile_plan(raw)
-        except ValueError:
-            continue
-        raise AssertionError("unsafe YAML accepted")
+    check_yaml(exe, root)
     out = root / "out"
     out.mkdir()
     src = root / "stores.csv"
@@ -38,7 +63,10 @@ def test(root):
         run(2, "validate")
         columns[1][key] = original
     assert not list(out.iterdir())
+    native = subprocess.run([exe, "run", "plan.yaml"], cwd=root, capture_output=True, timeout=30)
+    assert native.returncode == 3, native.stderr
     state = run(3)
+    assert state == json.loads(native.stdout)
     assert state == run(3) and state["filtered"] == state["rejected"] == 1, state
     assert json.loads((out / "part-0.jsonl").read_text()) == dict(store="ABC", price=1.25, active=True)
     assert json.loads((out / "reject-0.jsonl").read_text()) == dict(row=3, column=2, code="E_CAST")

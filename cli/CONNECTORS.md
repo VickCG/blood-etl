@@ -1,21 +1,22 @@
 # Database and Parquet connectors
 
-Experimental Linux commands for Blood 0.0.25. Use a trusted PATH and install the client for each command you need. The executable launches the clients directly with argument vectors. No shell or Python is needed at runtime. File-only plans remain independent of these tools.
+Experimental Linux commands for Blood 0.0.25. SQLite is built into the executable through the official bsqlite package. PostgreSQL and Parquet commands need their client on a trusted PATH. The executable launches clients directly with argument vectors. No shell or Python is needed at runtime. File-only plans remain independent of these tools.
 
-| Command | External client tested | Result |
+| Command | Engine or external client tested | Result |
 | --- | --- | --- |
 | blood-etl pg-export TABLE DIR | psql 16.16 | Read-only PostgreSQL snapshot or next delta |
 | blood-etl pg-load FILE TABLE | psql 16.16 | Transactional JSONB upsert |
-| blood-etl sqlite-load FILE DB | sqlite3 3.45.1 with JSON functions | Transactional upsert into etl_rows |
-| blood-etl sqlite-export DB DIR | sqlite3 3.45.1 | Read-only export of etl_rows |
+| blood-etl sqlite-load FILE DB | built-in bsqlite, Blood v0.0.25 | Transactional upsert into etl_rows |
+| blood-etl sqlite-export DB DIR | built-in bsqlite, Blood v0.0.25 | Read-only export of etl_rows |
 | blood-etl parquet FILE DIR | DuckDB CLI 1.4.3 | Zstandard-compressed rows.parquet |
 
 ## Local example
 
-Run from cli with the SQLite and DuckDB tools available.
+Run from cli. Only the last two commands need the DuckDB CLI.
 
 ```sh
 work=$(mktemp -d)
+blood pkg fetch
 blood build --release -o "$work/blood-etl"
 cd "$work"
 mkdir snapshot columnar
@@ -29,6 +30,14 @@ duckdb -c "SELECT id, payload FROM 'columnar/rows.parquet' ORDER BY id"
 Each transfer file must be immutable UTF-8 JSONL with one object per line, no duplicate keys, a positive signed 64-bit integer id in strictly increasing order, and records at most 1 MiB. Use regular files. Use private directories on a local filesystem and provide an empty existing directory for each new export. Paths accept ASCII letters, digits, dots, underscores, hyphens and slashes and cannot begin with a hyphen.
 
 To transform exported data, pass a committed part as input to a [typed plan](TYPED.md). Retain id as an integer. Each connector invocation consumes one file. Preserve numeric part order when loading a multi-part export.
+
+## SQLite
+
+Databases remain ordinary SQLite 3 files. A load reads one line at a time inside one immediate transaction, and an export steps one row at a time. A failed or killed load leaves the previous committed contents. The parent directory must exist. A locked database fails without waiting. There is no time limit on SQLite work, so bound it from the calling job if needed.
+
+The bsqlite writer checks an existing database before writing and refuses schema objects it cannot maintain, including expression indexes and virtual tables other than FTS5, even on unrelated tables. Such a database exits 1 unchanged. Exports require etl_rows payloads stored as text. A load strips the carriage return of a CRLF line before storing the payload.
+
+Compared with the previous sqlite3 3.45.1 client on one 2-vCPU Ubuntu VM with 400,000 rows of about 230 bytes, a first load was slower (8.3 s against 3.4 s) and used more peak memory (29 MiB against 7 MiB). Reloading unchanged rows took 1.6 s against 2.5 s and export 1.5 s against 1.1 s. These are single observations that varied between runs, not a throughput claim.
 
 ## PostgreSQL
 
@@ -60,9 +69,9 @@ Parquet stores a BIGINT id and a UTF-8 payload containing the entire JSON object
 
 ## Failure handling and tests
 
-Success prints JSON and returns zero. Invalid connector settings return 2. Other failures return 1. Client diagnostics are suppressed to keep credentials and source data out of CLI logs. Client invocations have a 300-second timeout. Only psql exit status 2 triggers up to three retries with 250, 500 and 1000 ms delays. A disconnected load can have an ambiguous commit outcome. Replays require an idempotent target.
+Success prints JSON and returns zero. Invalid connector settings return 2. Other failures return 1. Client and engine diagnostics are suppressed to keep credentials and source data out of CLI logs. External client invocations have a 300-second timeout. Only psql exit status 2 triggers up to three retries with 250, 500 and 1000 ms delays. A disconnected load can have an ambiguous commit outcome. Replays require an idempotent target.
 
-Run `python3 connector_test.py ./blood-etl` from cli after building the executable. Install PostgreSQL server tools including initdb and pg_ctl on PATH, both other clients, and PyArrow for independent file verification. Run as an unprivileged user. The test creates and stops its own temporary PostgreSQL cluster on a private Unix socket. It does not use an application database.
+Run `python3 connector_test.py ./blood-etl` from cli after building the executable. Install PostgreSQL server tools including initdb and pg_ctl, psql and the DuckDB CLI on PATH, and PyArrow for independent file verification. Python's sqlite3 module reads the SQLite output independently. Run as an unprivileged user. The test creates and stops its own temporary PostgreSQL cluster on a private Unix socket. It does not use an application database.
 
 ### Local smoke measurements
 

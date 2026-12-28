@@ -1,31 +1,139 @@
 namespace etl
 
+const EXPORT_FLUSH_BYTES: u64 = 65_536
+const CREATE_ROWS: str = "CREATE TABLE IF NOT EXISTS etl_rows(id INTEGER PRIMARY KEY, payload TEXT NOT NULL)"
+const UPSERT_ROW: str = "INSERT INTO etl_rows VALUES(json_extract(?1, '$$.id'), ?1) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload WHERE payload != excluded.payload"
+
 fn sqlite_source(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, InvalidConnector } {
     let metadata = std.sys.Fs.stat(path)?
     if !(metadata.kind is .File) { fail InvalidConnector {} }
     "sqlite:${metadata.dev}:${metadata.inode}"
 }
 
-fn sqlite_snapshot(database: str, after: i64, path: str) -> std.sys.Command {
+fn snapshot_query(after: i64) -> str {
     let predicate = if after == 0 { "1" } else { "id > $after" }
-    let verified = "CASE WHEN json_extract(payload, '$$.id') IS id THEN json(payload) ELSE 'INVALID' END"
-    let query = "SELECT $verified FROM etl_rows WHERE $predicate ORDER BY id"
-    let arguments: Vec<str> = ["-batch", "-bail", "-init", "/dev/null", "-readonly", database.clone(), query]
-    connector_command("sqlite3", arguments, .File { path: path.clone() })
+    let is_matching = "typeof(payload) = 'text' AND json_extract(payload, '$$.id') IS id"
+    let verified = "CASE WHEN $is_matching THEN json(payload) ELSE 'INVALID' END"
+    "SELECT $verified FROM etl_rows WHERE $predicate ORDER BY id"
+}
+
+fn sqlite_snapshot(database: str, after: i64, path: str)
+    needs { std.sys.Fs } fails { std.sys.IoError, ConnectorFailure } {
+    let output = std.sys.Fs.open(path, .ReadWriteCreateTrunc)?
+    defer std.sys.Fs.close_quiet(move output)
+
+    try {
+        let db = bsqlite.Database.open(database)?
+        defer bsqlite.Database.close(move db)
+        export_snapshot(mut db, snapshot_query(after), output)?
+    } catch {
+        _ => { fail ConnectorFailure {} }
+    }
+}
+
+fn export_snapshot(mut db: bsqlite.Database, query: str, output: std.os.Fd)
+    needs { std.sys.Fs } fails { bsqlite.Error, ConnectorFailure } {
+    let statement = db.prepare(query)?
+    let written = try write_rows(mut statement, mut db, output)
+    close_statement(move statement, mut db)?
+    if written is .Err(_) { fail ConnectorFailure {} }
+}
+
+fn close_statement(move statement: bsqlite.Statement, mut db: bsqlite.Database)
+    needs { std.sys.Fs } fails { bsqlite.Error } {
+    match bsqlite.Statement.finish(move statement, mut db) {
+        .Closed => {}
+        .Failed(error) => { fail error }
+        .WrongOwner(orphan) => { close_statement(move orphan, mut db)? }
+    }
+}
+
+fn write_rows(mut statement: bsqlite.Statement, mut db: bsqlite.Database, output: std.os.Fd)
+    needs { std.sys.Fs } fails { ConnectorFailure } {
+    try {
+        stream_rows(mut statement, mut db, output)?
+    } catch {
+        _ => { fail ConnectorFailure {} }
+    }
+}
+
+fn stream_rows(mut statement: bsqlite.Statement, mut db: bsqlite.Database, output: std.os.Fd)
+    needs { std.sys.Fs } fails { std.sys.IoError, bsqlite.Error, ConnectorFailure } {
+    let buffer = std.bytes.Bytes.new()
+    while statement.step(mut db)? is .Row {
+        append_cell(statement, mut buffer)?
+        if buffer.len() < EXPORT_FLUSH_BYTES { continue }
+        std.sys.Fs.write_all(output, buffer.view_of())?
+        buffer.clear()
+    }
+    std.sys.Fs.write_all(output, buffer.view_of())?
+}
+
+fn append_cell(statement: bsqlite.Statement, mut buffer: std.bytes.Bytes)
+    fails { bsqlite.Error, ConnectorFailure } {
+    if statement.column(0)?.as_str() is .Some(payload) {
+        buffer.push_str(payload)
+        buffer.push_byte(NEWLINE)
+        return
+    }
+    fail ConnectorFailure {}
+}
+
+fn require_parent_directory(path: str)
+    needs { std.sys.Fs } fails { std.sys.IoError, ConnectorFailure } {
+    if std.path.parent_view(path) is .Some(parent) && parent != "" {
+        if !(std.sys.Fs.stat(parent.to_owned())?.kind is .Dir) { fail ConnectorFailure {} }
+    }
 }
 
 fn load_sqlite(path: str, database: str, rows: u64)
-    needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError, ConnectorFailure } {
-    let target = "CREATE TABLE IF NOT EXISTS etl_rows(id INTEGER PRIMARY KEY, payload TEXT NOT NULL)"
-    let stage = "CREATE TEMP TABLE stage(payload TEXT NOT NULL CHECK(json_valid(payload)))"
-    let count = "CREATE TEMP TABLE expected(total INTEGER CHECK(total=$rows))"
-    let upsert = "INSERT INTO etl_rows SELECT json_extract(payload, '$$.id'), payload FROM stage WHERE true"
-    let update = "ON CONFLICT(id) DO UPDATE SET payload=excluded.payload WHERE payload != excluded.payload"
-    let arguments: Vec<str> = [
-        "-batch", "-bail", "-init", "/dev/null", database.clone(),
-        "BEGIN IMMEDIATE", target, stage, count, ".mode ascii",
-        r#".separator "\001" "\n""#, ".import $path stage",
-        "INSERT INTO expected SELECT count(*) FROM stage", "$upsert $update", "COMMIT"
-    ]
-    run_client(connector_command("sqlite3", arguments, .Null))?
+    needs { std.sys.Fs } fails { std.sys.IoError, ConnectorFailure } {
+    require_parent_directory(database)?
+    try {
+        let db = bsqlite.Database.open_rw(database)?
+        defer bsqlite.Database.close(move db)
+        import_rows(path, mut db, rows)?
+    } catch {
+        _ => { fail ConnectorFailure {} }
+    }
+}
+
+fn import_rows(path: str, mut db: bsqlite.Database, rows: u64)
+    needs { std.sys.Fs } fails { bsqlite.Error, ConnectorFailure } {
+    let _ = db.exec("BEGIN IMMEDIATE")?
+    let _ = db.exec(CREATE_ROWS)?
+
+    let statement = db.prepare(UPSERT_ROW)?
+    let loaded = try upsert_lines(mut statement, mut db, path)
+    close_statement(move statement, mut db)?
+    if loaded is .Ok(count) && count == rows {
+        let _ = db.exec("COMMIT")?
+        return
+    }
+    fail ConnectorFailure {}
+}
+
+fn upsert_lines(mut statement: bsqlite.Statement, mut db: bsqlite.Database, path: str)
+    -> u64 needs { std.sys.Fs } fails { ConnectorFailure } {
+    try {
+        stream_upserts(mut statement, mut db, path)?
+    } catch {
+        _ => { fail ConnectorFailure {} }
+    }
+}
+
+fn stream_upserts(mut statement: bsqlite.Statement, mut db: bsqlite.Database, path: str)
+    -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.io.TooLong, bsqlite.Error } {
+    let input = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    let reader = std.io.FdLineReader.new(move input, "transfer", std.io.Options.bounded(MAX_RECORD_BYTES))
+    defer reader.close_quiet()
+
+    let loaded: u64 = 0
+    while reader.next_line()? is .Some(line) {
+        statement.reset(mut db)?
+        statement.bind(1, bsqlite.OwnedVal.text(line))?
+        let _ = statement.step(mut db)?
+        loaded += 1
+    }
+    loaded
 }

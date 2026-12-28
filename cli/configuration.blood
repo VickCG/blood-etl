@@ -1,0 +1,67 @@
+namespace etl
+
+const MAX_CONFIG_DEPTH: u64 = 12
+const MAX_CONFIG_NODES: u64 = 4096
+
+fn yaml_plan(content: str) -> str fails { InvalidPlan } {
+    try {
+        convert_yaml(content)?
+    } catch {
+        yaml.Error => { fail InvalidPlan {} }
+        InvalidPlan => { fail InvalidPlan {} }
+    }
+}
+
+fn convert_yaml(content: str) -> str fails { yaml.Error, InvalidPlan } {
+    let limits = yaml.Options {
+        max_depth: MAX_CONFIG_DEPTH, max_nodes: MAX_CONFIG_NODES,
+        max_input_bytes: MAX_PLAN_BYTES, max_decoded_bytes: MAX_PLAN_BYTES,
+        allow_duplicate_keys: false, validate_aliases: true
+    }
+    let document = yaml.Doc.parse_with(content, limits)?
+    if document.doc_count() != 1 { fail InvalidPlan {} }
+
+    if document.root_id() is .Some(root) && document.kind(root) is .Map {
+        let output = std.bytes.Bytes.new()
+        emit_config(document, root, mut output)?
+        if output.len() > MAX_PLAN_BYTES { fail InvalidPlan {} }
+        return output.into_str_lossy()
+    }
+    fail InvalidPlan {}
+}
+
+fn config_scalar(document: yaml.Doc, node: yaml.NodeId) -> str fails { InvalidPlan } {
+    if document.is_null(node) { return "null" }
+    if document.as_bool(node) is .Some(value) { return std.json.encode(value) }
+    if document.as_i64(node) is .Some(value) { return std.json.encode(value) }
+    if document.as_f64(node) is .Some(_) { fail InvalidPlan {} }
+    if document.as_str(node) is .Some(value) { return std.json.encode(value) }
+    fail InvalidPlan {}
+}
+
+fn emit_config(document: yaml.Doc, node: yaml.NodeId, mut output: std.bytes.Bytes)
+    fails { InvalidPlan } {
+    if document.tag(node) is .Some(_) || document.anchor(node) is .Some(_) { fail InvalidPlan {} }
+    let kind = document.kind(node)
+    if kind is .Scalar {
+        output.push_str(config_scalar(document, node)?)
+        return
+    }
+    let is_map = kind is .Map
+    if !is_map && !(kind is .Seq) { fail InvalidPlan {} }
+    output.push_str(if is_map { "{" } else { "[" })
+    let current = document.first_child(node)
+    let position: u64 = 0
+
+    while current is .Some(child) {
+        if position > 0 { output.push_str(config_separator(is_map, position)) }
+        emit_config(document, child, mut output)?
+        current = document.next_child(node, child)
+        position += 1
+    }
+    output.push_str(if is_map { "}" } else { "]" })
+}
+
+fn config_separator(is_map: bool, position: u64) -> str {
+    if is_map && position % 2 == 1 { ":" } else { "," }
+}

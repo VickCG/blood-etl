@@ -4,6 +4,7 @@ Use Linux x86-64 with Blood 0.0.25. From the cli directory:
 
 ```sh
 work=$(mktemp -d)
+blood pkg fetch
 blood test
 blood build --release -o "$work/blood-etl"
 python3 check.py "$work/blood-etl"
@@ -36,7 +37,7 @@ Expected row: `{"label":"Hà Nội","key":"001"}`. No Python runtime is required
 
 - Paths resolve against the working directory. Use a finite immutable regular input, a private local output directory and a trusted manifest. Start with an empty directory. Keep all other files outside it.
 - The UTF-8 JSON plan is limited to 16 KiB. All six top-level fields and all four keys per column are mandatory. Use 1–64 distinct nonempty field names and distinct nonempty aliases. Validation checks the plan only. Inspect reads the v2 manifest without checking the parts.
-- Both formats accept csv or jsonl. CSV is positional, headerless and comma-separated with double-quoted fields, doubled quotes, LF or CRLF and embedded newlines. Each record must have exactly the configured number of fields. CSV output quotes every field. JSONL selects string fields by name, drops unselected fields and writes aliases as keys. Missing, null and non-string selections are rejected. Required checks for a nonempty string after optional trimming. No implicit numeric conversion.
+- Both formats accept csv or jsonl. CSV is positional, headerless and comma-separated with double-quoted fields, doubled quotes, LF or CRLF and embedded newlines. Each record must have exactly the configured number of fields. The official Blood csv package splits fields. The ETL reader still owns record boundaries and byte offsets, so a carriage return inside an unquoted field stays part of the value. CSV output quotes every field. JSONL selects string fields by name, drops unselected fields and writes aliases as keys. Missing, null and non-string selections are rejected. Required checks for a nonempty string after optional trimming. No implicit numeric conversion.
 - Each logical record is limited to 1 MiB. Invalid UTF-8, oversized rows and unclosed quoted fields stop execution. Recoverable bad records produce one-based logical record numbers in reject-N.jsonl. Exit codes are 0 for success, 1 for run errors, 2 for invalid plans or usage and 3 for completion with rejects.
 - Read only complete exports in numeric order from part-0 through parts minus one using the configured extension. Ignore unreferenced files. Rows include rejects. An empty input produces no parts.
 

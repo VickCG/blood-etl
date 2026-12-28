@@ -2,10 +2,11 @@
 
 For configurable CSV and JSONL jobs, see [configured pipelines](PIPELINES.md). The instructions below use version 1 manifests.
 
-Linux x86-64, Blood 0.0.25. From this directory, build and run the tests with a disposable executable outside the source tree.
+Linux x86-64, Blood 0.0.25. The csv, yaml and bsqlite packages are pinned in package.lock, and `blood pkg fetch` downloads them once on a new machine, which needs network access. From this directory, build and run the tests with a disposable executable outside the source tree.
 
 ```sh
 work=$(mktemp -d)
+blood pkg fetch
 blood test
 blood build --release -o "$work/blood-etl"
 python3 check.py "$work/blood-etl"
@@ -25,4 +26,4 @@ Exit 0 indicates success, 1 indicates a run error, 2 indicates bad arguments and
 
 Each batch publishes both files before updating the manifest. An interrupted batch can be rewritten. Restart replays the input and verifies the bytes of every committed part before continuing. This saves writes but still costs a full scan. Input identity uses device, inode, length and change time. This assumes an immutable source and trusted manifest, not adversarial tampering. Never edit or share the working directory with other tools.
 
-The Linux integration test kills the native process after a checkpoint during a 32 MiB export, resumes, compares all 262,144 output rows and verifies the first committed part was not rewritten. It also checks changed input, lock contention, corrupted output, empty input, usage errors and rejected rows. Power loss, full disks, malicious manifests and network filesystems are outside this test. YAML and connectors are pending.
+The Linux integration test kills the native process after a checkpoint during a 32 MiB export, resumes, compares all 262,144 output rows and verifies the first committed part was not rewritten. It also checks changed input, lock contention, corrupted output, empty input, usage errors and rejected rows. Power loss, full disks, malicious manifests and network filesystems are outside this test. YAML plans belong to [typed pipelines](TYPED.md), and database commands to [connectors](CONNECTORS.md).

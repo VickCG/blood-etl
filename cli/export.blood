@@ -80,12 +80,11 @@ fn export_rows(command: str, source: str, directory: str) -> str
     let state = load_watermark(directory, identity)?
 
     let pending = "$directory/.pending-export-${std.sys.Process.pid()}"
-    let client = if is_postgres {
-        postgres_snapshot(source, state.last_id, pending)
+    if is_postgres {
+        run_client(postgres_snapshot(source, state.last_id, pending))?
     } else {
-        sqlite_snapshot(source, state.last_id, pending)
+        sqlite_snapshot(source, state.last_id, pending)?
     }
-    run_client(client)?
     let delta = scan_transfer(pending, state.last_id)?
     if delta.rows == 0 {
         std.sys.Fs.remove(pending)?
