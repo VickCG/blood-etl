@@ -2,7 +2,7 @@
 
 High-performance ETL in a single binary. No infrastructure required.
 
-**Status: design and prototyping.** The tagline describes the project goal. There is no runnable CLI or published benchmark yet.
+**Status: experimental.** The [native JSONL CLI](cli/README.md) runs on Linux x86-64 with Blood 0.0.25. It supports a fixed schema and restart by replay. The tagline describes the project goal.
 
 The first use case is exporting a file larger than available memory on a small Linux machine. If the job stops halfway through, the next run should resume from the last durable batch. A successful export must preserve valid duplicate rows and account for every rejected record.
 

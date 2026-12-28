@@ -1,0 +1,142 @@
+namespace etl
+
+@derive(std.Json)
+pub struct Row {
+    pub id: u64
+    pub name: str
+}
+
+@derive(std.Json)
+pub struct State {
+    pub version: u64
+    pub source: str
+    pub parts: u64
+    pub rows: u64
+    pub rejected: u64
+    pub complete: bool
+}
+
+pub struct Conflict {}
+
+fn transform(line: str) -> Option<str> {
+    try {
+        let row = std.json.decode<Row>(line)?
+        let name = std.text.trim(row.name)
+        if name == "" { return .None }
+        .Some(std.json.encode(Row { id: row.id, name: name }))
+    } catch {
+        _ => .None
+    }
+}
+
+fn save(path: str, state: State) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let data = std.bytes.Bytes.new()
+    data.push_str(std.json.encode(state))
+    std.sys.Fs.write_durable(path, data.view_of(), .Stable)?
+}
+
+fn part(path: str, data: std.bytes.Bytes, committed: bool) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
+    if committed {
+        if std.sys.Fs.stat(path)?.len != data.len() { fail Conflict {} }
+        if std.sys.Fs.read_text(path)? != data.to_str()? { fail Conflict {} }
+    } else {
+        std.sys.Fs.write_durable(path, data.view_of(), .Stable)?
+    }
+}
+
+fn run(input: str, dir: str) -> State needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, Conflict } {
+    let lock = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+    let info = std.sys.Fs.stat(input)?
+    if !(info.kind is .File) { fail Conflict {} }
+    let fd = std.sys.Fs.open(input, .Read)?
+    let source = "${info.dev}:${info.inode}:${info.len}:${info.changed.ns}"
+    let reader = std.io.FdLineReader.new(move fd, "input", std.io.Options.bounded(1_048_576))
+    defer reader.close_quiet()
+    let path = "$dir/manifest.json"
+    let state = State { version: 1, source: source.clone(), parts: 0, rows: 0, rejected: 0, complete: false }
+    if std.sys.Fs.exists(path)? {
+        if std.sys.Fs.stat(path)?.len > 4096 { fail Conflict {} }
+        state = std.json.decode<State>(std.sys.Fs.read_text(path)?)?
+        if state.version != 1 || state.source != source { fail Conflict {} }
+    } else {
+        if std.sys.Fs.list(dir)?.len() != 0 { fail Conflict {} }
+        save(path, state.clone())?
+    }
+    if state.parts == 0 && (state.rows != 0 || state.rejected != 0) { fail Conflict {} }
+    let previous = state.parts
+    let index: u64 = 0
+    let rows: u64 = 0
+    let rejected: u64 = 0
+    loop {
+        let good = std.bytes.Bytes.new()
+        let bad = std.bytes.Bytes.new()
+        let start = rows
+        while good.len() + bad.len() < 1_048_576 {
+            if reader.next_line()? is .Some(line) {
+                rows += 1
+                if transform(line) is .Some(value) {
+                    good.push_str("$value\n")
+                } else {
+                    rejected += 1
+                    bad.push_str("$rows\n")
+                }
+            } else { break }
+        }
+        if start == rows { break }
+        if index >= previous && state.complete { fail Conflict {} }
+        part("$dir/part-$index.jsonl", good, index < previous)?
+        part("$dir/reject-$index.jsonl", bad, index < previous)?
+        index += 1
+        if index == previous && (rows != state.rows || rejected != state.rejected) { fail Conflict {} }
+        if index > previous {
+            state.parts = index
+            state.rows = rows
+            state.rejected = rejected
+            save(path, state.clone())?
+        }
+    }
+    if index != state.parts || rows != state.rows || rejected != state.rejected { fail Conflict {} }
+    let end = std.sys.Fs.stat(input)?
+    if end.inode != info.inode || end.changed.ns != info.changed.ns || end.len != info.len || end.dev != info.dev { fail Conflict {} }
+    if !state.complete {
+        state.complete = true
+        save(path, state.clone())?
+    }
+    state
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let args = std.os.args()
+    if args.len() != 3 || args[0] != "run" {
+        std.sys.Stdio.eprintln("Usage: blood-etl run INPUT.jsonl OUTPUT_DIR")
+        return 2
+    }
+    try {
+        let result = run(args[1], args[2])?
+        let writer = std.io.StdoutWriter.new()
+        writer.write_str(std.json.encode(result))?
+        writer.write_str("\n")?
+        writer.finish()?
+        if result.rejected > 0 { 3 } else { 0 }
+    } catch {
+        Conflict => {
+            std.sys.Stdio.eprintln("E_CONFLICT: check source and checkpoint")
+            1
+        }
+        _ => {
+            std.sys.Stdio.eprintln("E_RUN: check input, output lock and manifest")
+            1
+        }
+    }
+}
+
+test "trim and preserve large integers" {
+    assert transform(r#"{"id":9007199254740993,"name":"  Hà Nội "}"#) == .Some(r#"{"id":9007199254740993,"name":"Hà Nội"}"#)
+}
+
+test "reject invalid rows" {
+    assert transform("bad") is .None
+    assert transform(r#"{"id":0,"name":"  "}"#) is .None
+}
