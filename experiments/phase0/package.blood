@@ -1,0 +1,4 @@
+Package {
+    name: "probe"
+    entry: "probe.main"
+}

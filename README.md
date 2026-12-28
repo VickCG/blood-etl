@@ -24,3 +24,7 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [engineering guide](ENGINE
 ## License
 
 [MIT](LICENSE)
+
+## Experiments
+
+The [Phase 0 Linux probe](experiments/phase0/README.md) includes a runnable Blood JSONL experiment, measurements and recovery limitations.

@@ -1,0 +1,48 @@
+namespace probe
+
+const MAX_LINE_BYTES: u64 = 1_048_576
+
+@derive(std.Json)
+pub struct Row {
+    pub id: u64
+    pub name: str
+}
+
+fn project(line: str) -> str fails { std.json.Bad } {
+    let row: Row = std.json.decode<Row>(line)?
+    std.json.encode(row)
+}
+
+fn stream() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad } {
+    let reader = std.io.StdinLineReader.new(std.io.Options.bounded(MAX_LINE_BYTES))
+    let writer = std.io.StdoutWriter.new()
+    while reader.next_line()? is .Some(line) {
+        writer.write_str(project(line)?)?
+        writer.write_str("\n")?
+    }
+    writer.finish()?
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    try {
+        stream()?
+        0
+    } catch {
+        _ => {
+            std.sys.Stdio.eprintln("E_STREAM: input decoding or stream I/O failed")
+            1
+        }
+    }
+}
+
+test "preserve unicode and large integers" {
+    let line = r#"{"id":9007199254740993,"name":"Hà Nội"}"#
+    assert project(line)? == line
+}
+
+test "reject malformed input" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("bad\n")
+        assert main() == 1
+    }
+}
