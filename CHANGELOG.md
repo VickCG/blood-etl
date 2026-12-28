@@ -11,6 +11,7 @@ Notable changes to this project. There is no release yet.
 - SQLite, PostgreSQL and Parquet connectors, with incremental export by id.
 - `pg-load-columns` and `sqlite-load-columns` load JSONL into the columns of an existing table and refuse values the column would change.
 - Version 3 plans run from a CSV or JSONL file into a PostgreSQL or SQLite table with one `run` command and resume after an interruption.
+- A `decimal` cast keeps every digit, for money columns. Version 3 plans accept it for PostgreSQL targets.
 
 ### Changed
 

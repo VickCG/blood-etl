@@ -10,7 +10,8 @@ fn validate_rules(pipeline: Pipeline) fails { InvalidPlan } {
 }
 
 fn validate_rule(rule: Rule) fails { InvalidPlan } {
-    let is_numeric = rule.kind == "integer" || rule.kind == "float"
+    let is_whole_or_binary = rule.kind == "integer" || rule.kind == "float"
+    let is_numeric = is_whole_or_binary || rule.kind == "decimal"
     let is_string = rule.kind == "string"
     let has_case_change = rule.casing == "upper" || rule.casing == "lower"
     if !is_numeric && !is_string && rule.kind != "boolean" { fail InvalidPlan {} }

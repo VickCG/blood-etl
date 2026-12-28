@@ -51,7 +51,15 @@ fn build_job(raw: str) -> Job fails { std.json.Bad, InvalidPlan } {
     }
     let pipeline = Pipeline { plan: plan, header: source.header, rules: set.rules.clone() }
     validate_rules(pipeline)?
+    check_target_types(target, pipeline.rules)?
     Job { pipeline: pipeline, target: target, state: state, blank_nulls: set.blank_nulls.clone() }
+}
+
+fn check_target_types(target: Target, rules: Vec<Rule>) fails { InvalidPlan } {
+    if target.kind != "sqlite" { return }
+    for index in 0..rules.len() {
+        if rules[index].kind == "decimal" { fail InvalidPlan {} }
+    }
 }
 
 fn parse_source(node: std.json.DocNode) -> SourceSpec fails { InvalidPlan } {

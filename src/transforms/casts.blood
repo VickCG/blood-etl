@@ -22,6 +22,10 @@ fn cast_value(raw: str, rule: Rule) -> Option<str> {
         if raw == "true" || raw == "false" { return .Some(raw.clone()) }
         return .None
     }
+    if rule.kind == "decimal" {
+        if !is_exact_decimal(raw) { return .None }
+        return .Some(raw.clone())
+    }
     if std.text.trim(raw) != raw { return .None }
     try {
         let document = std.json.Doc.parse(raw)?

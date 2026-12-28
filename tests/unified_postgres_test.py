@@ -50,6 +50,27 @@ def check_lost_checkpoint(fixture):
     assert fixture.sql("SELECT sum(xmin::text::bigint) FROM stores") == versions
 
 
+def run_decimal_job(fixture, table, amounts, code=0):
+    rows = "".join(f"{number},{amount}\n" for number, amount in enumerate(amounts, 1))
+    (fixture.root / f"{table}.csv").write_text(rows)
+    job = dict(version=3, source=dict(format="csv", path=f"{table}.csv"),
+               target=dict(type="postgres", table=table), state=f"state_{table}",
+               columns=dict(id=dict(type="integer"), amount=dict(type="decimal")))
+    (fixture.root / f"{table}.json").write_text(json.dumps(job))
+    return fixture.run("run", f"{table}.json", code=code)
+
+
+def check_decimals(fixture):
+    exact = ["12345678901234567890.0123456789", "-0.0000000001", "0.1000000000"]
+    fixture.sql("CREATE TABLE wide(id bigint PRIMARY KEY, amount numeric(30,10));"
+                "CREATE TABLE cents(id bigint PRIMARY KEY, amount numeric(10,2))")
+    assert run_decimal_job(fixture, "wide", exact)["loaded"] == 3
+    stored = fixture.sql("SELECT string_agg(amount::text, ' ' ORDER BY id) FROM wide")
+    assert stored == " ".join(exact), stored
+    run_decimal_job(fixture, "cents", ["1.25", "1.234"], code=1)
+    assert fixture.sql("SELECT count(*) FROM cents") == "0"
+
+
 def main():
     with private_cluster() as database:
         database.sql("CREATE TABLE stores(id bigint PRIMARY KEY, name text, visits integer)")
@@ -57,6 +78,7 @@ def main():
         (database.root / "job.json").write_text(json.dumps(make_job("state")))
         check_later_part(database)
         check_lost_checkpoint(database)
+        check_decimals(database)
     print("PASS: unified PostgreSQL jobs, partial failure and replay")
 
 

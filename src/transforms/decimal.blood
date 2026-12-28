@@ -1,0 +1,48 @@
+namespace etl
+
+const MAX_DECIMAL_DIGITS: u64 = 38
+const DECIMAL_MINUS: u8 = 45
+const DECIMAL_POINT: u8 = 46
+const DECIMAL_ZERO: u8 = 48
+
+fn is_exact_decimal(value: [u8]) -> bool {
+    let start: u64 = if value.len > 0 && value[0] == DECIMAL_MINUS { 1 } else { 0 }
+    let points: u64 = 0
+    let point_at = value.len
+
+    for index in start..value.len {
+        if value[index] == DECIMAL_POINT {
+            points += 1
+            point_at = index
+            continue
+        }
+        if !std.text.is_ascii_digit(value[index]) { return false }
+    }
+    if points > 1 { return false }
+    has_decimal_shape(value[start..value.len], point_at - start)
+}
+
+fn has_decimal_shape(digits: [u8], whole_length: u64) -> bool {
+    if whole_length == 0 { return false }
+    if whole_length > 1 && digits[0] == DECIMAL_ZERO { return false }
+    if whole_length == digits.len { return digits.len <= MAX_DECIMAL_DIGITS }
+    digits.len > whole_length + 1 && digits.len - 1 <= MAX_DECIMAL_DIGITS
+}
+
+test "decimal casts keep every digit as written" {
+    let rule = Rule { kind: "decimal", casing: "keep", fallback: .None, equals: .None }
+    assert cast_value("1.50", rule) == .Some("1.50")
+    assert cast_value("-0.05", rule) == .Some("-0.05")
+    assert cast_value("12345678901234567890.123456789012345678", rule)
+        == .Some("12345678901234567890.123456789012345678")
+}
+
+test "decimal casts refuse anything that is not a plain decimal" {
+    let samples: Vec<str> = [
+        "", "-", ".5", "5.", "007", "00.1", "1e2", "+1", " 1", "1 ", "1,5", "1.2.3",
+        "123456789012345678901234567890123456789"
+    ]
+    for index in 0..samples.len() {
+        assert !is_exact_decimal(samples[index])
+    }
+}

@@ -22,7 +22,7 @@ Each key under `columns` is a target column. Every option has a default.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | from | the column name | Source field or header name |
-| type | string | string, integer, float or boolean |
+| type | string | string, integer, float, decimal or boolean |
 | trim | false | Trim before other checks |
 | required | false | Reject null and empty values |
 | empty_as_null | false | Write an empty string as null |
@@ -69,7 +69,7 @@ Transformed parts, their manifest and rejects are in `state/staged`. A crash bet
 
 Database sources, named connections, several streams in one file, incremental reads by `updated_at`, full refresh and schema discovery. A later `streams` key can hold several `source`, `target` and `columns` groups without changing the single-stream shape.
 
-Exact decimals are also open. `float` can round before the database sees the value, so money columns need a `decimal` type that passes digits through unchanged. Decide this before the first release of version 3 plans.
+Use `decimal` for money. `float` can round before the database sees the value. `decimal` is described in the [typed pipeline contract](typed-pipelines.md#contract) and needs a PostgreSQL target, because SQLite has no exact decimal type and would store a binary approximation.
 
 ## Tests
 
