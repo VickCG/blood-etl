@@ -4,6 +4,7 @@ const UNDERSCORE_BYTE: u8 = 95
 const DOT_BYTE: u8 = 46
 const DASH_BYTE: u8 = 45
 const SLASH_BYTE: u8 = 47
+const POSTGRES_NAME_BYTES: u64 = 63
 const PSQL_CONNECTION_FAILURE: u8 = 2
 const CONNECTOR_TIMEOUT_NS: u64 = 300_000_000_000
 const MAX_CONNECTION_RETRIES: u64 = 3
@@ -18,6 +19,20 @@ fn is_safe_path(path: str) -> bool {
         if byte != DASH_BYTE && byte != SLASH_BYTE { return false }
     }
     true
+}
+
+fn is_identifier(name: str) -> bool {
+    if name == "" || std.text.len(name) > POSTGRES_NAME_BYTES { return false }
+    for index in 0..std.text.len(name) {
+        let byte = std.text.byte(name, index)
+        if std.text.is_ascii_lower(byte) || byte == UNDERSCORE_BYTE { continue }
+        if index == 0 || !std.text.is_ascii_digit(byte) { return false }
+    }
+    true
+}
+
+fn check_table(table: str) fails { InvalidConnector } {
+    if !is_identifier(table) { fail InvalidConnector {} }
 }
 
 fn connector_command(program: str, arguments: Vec<str>, output: std.sys.Stream) -> std.sys.Command {

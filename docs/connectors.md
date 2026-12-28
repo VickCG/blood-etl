@@ -8,6 +8,8 @@ Experimental Linux commands for Blood 0.0.25. SQLite is built into the executabl
 | blood-etl pg-load FILE TABLE | psql 16.16 | Transactional JSONB upsert |
 | blood-etl sqlite-load FILE DB | built-in bsqlite, Blood v0.0.25 | Transactional upsert into etl_rows |
 | blood-etl sqlite-export DB DIR | built-in bsqlite, Blood v0.0.25 | Read-only export of etl_rows |
+| blood-etl pg-load-columns FILE TABLE | psql 16.16 | Transactional upsert into [table columns](#table-columns) |
+| blood-etl sqlite-load-columns FILE DB TABLE | built-in bsqlite, Blood v0.0.25 | Transactional upsert into [table columns](#table-columns) |
 | blood-etl parquet FILE DIR | DuckDB CLI 1.4.3 | Zstandard-compressed rows.parquet |
 
 ## Local example
@@ -56,6 +58,37 @@ mkdir pg-snapshot
 ```
 
 Use lower-case SQL identifiers in public, up to 63 bytes, starting with a letter or underscore. Export reads the whole source row under repeatable-read, read-only isolation. The client fetches 64 records at a time. psql can lose output and still exit 0, so a second query in the same snapshot returns the row count and byte length, and the export publishes nothing unless the received file matches both. In one test of 400,000 rows of about 220 bytes on a shared VM this raised the median export time from 4.7 s to 6.0 s over seven runs each. Load stages local JSONL via psql copy in one transaction. The target requires a unique id, a JSONB payload column and permission to create temporary tables. Unchanged payloads skip updates. Triggers and other external effects need their own idempotency policy.
+
+## Table columns
+
+`pg-load-columns FILE TABLE` and `sqlite-load-columns FILE DB TABLE` write each JSON key to the table column of the same name. The other load commands are unchanged.
+
+```sh
+printf '%s\n' '{"id":1,"name":"Hà Nội","visits":0}' '{"id":3,"name":"","visits":null}' > rows.jsonl
+./blood-etl sqlite-load-columns rows.jsonl stores.db stores
+```
+
+The table must already exist with a column `id` that is a primary key or unique, such as `CREATE TABLE stores(id INTEGER PRIMARY KEY, name TEXT, visits INTEGER)`. Neither command creates or alters a table. The database file for SQLite must exist.
+
+- Keys are lower-case SQL identifiers that match column names exactly. A repeated key or a key without a column fails the load.
+- Every row in one file has the same keys. A column that is not in the file keeps its value on update and takes its default on insert. A `null` value writes NULL, which stays distinct from an empty string and from zero.
+- Rows with a new id are inserted. Rows with a known id are updated only when a listed value differs, so loading the same file again changes nothing.
+- The whole file commits in one transaction. One refused value, constraint violation or unknown column commits nothing and exits 1. An empty file succeeds without opening the database.
+
+PostgreSQL converts each value to the column type and requires the stored value to read back as the same JSON value. A string in a number column, a fraction in an integer column, a number that `numeric(10,2)` would round and text that `varchar(3)` would cut are all refused. Write dates and times exactly as PostgreSQL prints them in JSON, such as `2026-12-28T10:00:00+00:00`. The printed offset of `timestamptz` follows the session time zone, so set `PGTZ` to the zone the file was written in. Column types without JSON equality after conversion are refused.
+
+SQLite does not enforce column types, so the command checks them and accepts only these declarations.
+
+| Declared type | Accepted JSON values |
+| --- | --- |
+| INTEGER, INT, BIGINT, SMALLINT | Whole numbers in the signed 64-bit range, null |
+| REAL, DOUBLE, DOUBLE PRECISION, FLOAT | Numbers, null. A whole number must be exact as a double. Fractions are stored as IEEE 754 doubles |
+| BOOLEAN, BOOL | true and false, stored as 1 and 0, null |
+| TEXT, VARCHAR(n), CHAR(n) | Strings, null. SQLite does not enforce n |
+
+A database with a table that declares `ON CONFLICT IGNORE` on a column is refused as a whole, even when another table is loaded. A table with any other declared type on a listed column is refused. Columns that the file does not list may have any type. Triggers on the table run as usual.
+
+Run `python3 tests/sqlite_columns_test.py ./blood-etl` to check SQLite loads with no server, and `python3 tests/postgres_columns_test.py ./blood-etl` with the PostgreSQL server tools on PATH.
 
 ## Incremental contract and recovery
 

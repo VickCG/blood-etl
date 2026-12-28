@@ -1,0 +1,188 @@
+namespace etl
+
+const GUARD_PASSED: str = "ok"
+
+@derive(Copy)
+pub enum ColumnKind {
+    Integer
+    Real
+    Text
+    Boolean
+}
+
+pub struct ColumnLoad {
+    pub table: str
+    pub columns: Vec<str>
+    pub rows: u64
+}
+
+fn load_sqlite_columns(path: str, database: str, table: str) -> Transfer needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
+    check_table(table)?
+    if !(std.sys.Fs.stat(database)?.kind is .File) { fail ConnectorFailure {} }
+    let transfer = scan_transfer(path, 0)?
+    let columns = scan_columns(path)?
+    if columns.len() == 0 { return transfer }
+
+    let load = ColumnLoad { table: table.clone(), columns: columns, rows: transfer.rows }
+    try {
+        let db = bsqlite.Database.open_rw(database)?
+        defer bsqlite.Database.close(move db)
+        import_columns(path, mut db, load)?
+    } catch {
+        _ => { fail ConnectorFailure {} }
+    }
+    transfer
+}
+
+fn import_columns(path: str, mut db: bsqlite.Database, load: ColumnLoad)
+    needs { std.sys.Fs } fails { bsqlite.Error, ConnectorFailure } {
+    let _ = db.exec("BEGIN IMMEDIATE")?
+    let kinds = read_kinds(mut db, load)?
+    check_values(path, mut db, guard_query(load.columns, kinds))?
+
+    let statement = db.prepare(column_upsert_query(load))?
+    let loaded = try upsert_lines(mut statement, mut db, path)
+    close_statement(move statement, mut db)?
+    if loaded is .Ok(count) && count == load.rows {
+        let _ = db.exec("COMMIT")?
+        return
+    }
+    fail ConnectorFailure {}
+}
+
+fn check_values(path: str, mut db: bsqlite.Database, query: str)
+    needs { std.sys.Fs } fails { bsqlite.Error, ConnectorFailure } {
+    let statement = db.prepare(query)?
+    let checked = try guard_lines(mut statement, mut db, path)
+    close_statement(move statement, mut db)?
+    if checked is .Err(_) { fail ConnectorFailure {} }
+}
+
+fn guard_lines(mut statement: bsqlite.Statement, mut db: bsqlite.Database, path: str)
+    needs { std.sys.Fs } fails { ConnectorFailure } {
+    try {
+        stream_guards(mut statement, mut db, path)?
+    } catch {
+        _ => { fail ConnectorFailure {} }
+    }
+}
+
+fn stream_guards(mut statement: bsqlite.Statement, mut db: bsqlite.Database, path: str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.io.TooLong, bsqlite.Error, ConnectorFailure } {
+    let input = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    let reader = std.io.FdLineReader.new(move input, "transfer", std.io.Options.bounded(MAX_RECORD_BYTES))
+    defer reader.close_quiet()
+
+    while reader.next_line()? is .Some(line) {
+        statement.reset(mut db)?
+        statement.bind(1, bsqlite.OwnedVal.text(line))?
+        require_passed(mut statement, mut db)?
+    }
+}
+
+fn require_passed(mut statement: bsqlite.Statement, mut db: bsqlite.Database)
+    needs { std.sys.Fs } fails { bsqlite.Error, ConnectorFailure } {
+    if !(statement.step(mut db)? is .Row) { fail ConnectorFailure {} }
+    if statement.column(0)?.as_str() is .Some(verdict) && verdict == GUARD_PASSED { return }
+    fail ConnectorFailure {}
+}
+
+fn read_kinds(mut db: bsqlite.Database, load: ColumnLoad)
+    -> Vec<ColumnKind> needs { std.sys.Fs } fails { bsqlite.Error, ConnectorFailure } {
+    let declared = read_declared_types(mut db, load.table)?
+    let kinds: Vec<ColumnKind> = []
+
+    for index in 0..load.columns.len() {
+        if declared.get_cloned_str(load.columns[index]) is .Some(declared_type) {
+            kinds.push(classify_type(declared_type)?)
+        } else { fail ConnectorFailure {} }
+    }
+    kinds
+}
+
+fn read_declared_types(mut db: bsqlite.Database, table: str)
+    -> Map<str, str> needs { std.sys.Fs } fails { bsqlite.Error, ConnectorFailure } {
+    let description = db.query("PRAGMA table_info(\"$table\")")?
+    let declared: Map<str, str> = std.Map.new()
+
+    for index in 0..description.rows.len() {
+        let name = read_text_cell(description.rows[index].vals[1])?
+        declared.put(name, read_text_cell(description.rows[index].vals[2])?)
+    }
+    declared
+}
+
+fn read_text_cell(cell: bsqlite.OwnedVal) -> str fails { ConnectorFailure } {
+    if cell.as_str() is .Some(text) { return text.clone() }
+    fail ConnectorFailure {}
+}
+
+fn classify_type(declared: str) -> ColumnKind fails { ConnectorFailure } {
+    let name = std.text.upper(declared)
+    if name == "INTEGER" || name == "INT" || name == "BIGINT" || name == "SMALLINT" { return .Integer }
+    if name == "REAL" || name == "DOUBLE" || name == "DOUBLE PRECISION" || name == "FLOAT" {
+        return .Real
+    }
+    if name == "BOOLEAN" || name == "BOOL" { return .Boolean }
+    if name == "TEXT" { return .Text }
+    if std.text.starts_with(name, "VARCHAR(") || std.text.starts_with(name, "CHAR(") { return .Text }
+    fail ConnectorFailure {}
+}
+
+fn guard_condition(name: str, kind: ColumnKind) -> str {
+    let shape = "json_type(?1, '$$.$name')"
+    let value = "json_extract(?1, '$$.$name')"
+    let is_whole = "typeof($value) IN ('null', 'integer')"
+    match kind {
+        .Integer => "$shape IN ('null', 'integer') AND $is_whole"
+        .Real => {
+            let is_exact = "$is_whole AND CAST(CAST($value AS REAL) AS INTEGER) IS $value"
+            "($shape IN ('null', 'real') OR ($shape = 'integer' AND $is_exact))"
+        }
+        .Text => "$shape IN ('null', 'text')"
+        .Boolean => "$shape IN ('null', 'true', 'false')"
+    }
+}
+
+fn guard_query(columns: Vec<str>, kinds: Vec<ColumnKind>) -> str {
+    let conditions: Vec<str> = []
+    for index in 0..columns.len() {
+        conditions.push(guard_condition(columns[index], kinds[index]))
+    }
+    let joined = std.text.join(conditions, " AND ")
+    "SELECT CASE WHEN $joined THEN '$GUARD_PASSED' ELSE 'mismatch' END"
+}
+
+fn column_upsert_query(load: ColumnLoad) -> str {
+    let values: Vec<str> = []
+    for index in 0..load.columns.len() {
+        values.push("json_extract(?1, '$$.${load.columns[index]}')")
+    }
+    let target = "INSERT OR ABORT INTO \"${load.table}\" (${join_names(load.columns, "")})"
+    let rows = "VALUES (${std.text.join(values, ", ")})"
+    "$target $rows ON CONFLICT(\"id\") ${sqlite_conflict_action(load)}"
+}
+
+fn sqlite_conflict_action(load: ColumnLoad) -> str {
+    let changed = value_columns(load.columns)
+    if changed.len() == 0 { return "DO NOTHING" }
+
+    let assignments: Vec<str> = []
+    let differences: Vec<str> = []
+    for index in 0..changed.len() {
+        let name = "\"${changed[index]}\""
+        assignments.push("$name = excluded.$name")
+        differences.push("\"${load.table}\".$name COLLATE BINARY IS NOT excluded.$name")
+    }
+    let update = "DO UPDATE SET ${std.text.join(assignments, ", ")}"
+    "$update WHERE ${std.text.join(differences, " OR ")}"
+}
+
+test "only declared types with an exact JSON form are accepted" {
+    assert classify_type("varchar(20)")? is .Text
+    assert classify_type("bigint")? is .Integer
+    assert (try classify_type("NUMERIC")) is .Err(_)
+    assert (try classify_type("")) is .Err(_)
+}

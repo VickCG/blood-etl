@@ -1,0 +1,58 @@
+namespace etl
+
+fn load_postgres_columns(path: str, table: str) -> Transfer
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
+    check_table(table)?
+    database_settings()?
+    let transfer = scan_transfer(path, 0)?
+    let columns = scan_columns(path)?
+    if columns.len() == 0 { return transfer }
+
+    run_client(connector_command("psql", column_load_arguments(path, table, columns), .Null))?
+    transfer
+}
+
+fn column_load_arguments(path: str, table: str, columns: Vec<str>) -> Vec<str> {
+    let stage = "CREATE TEMP TABLE stage (payload jsonb NOT NULL) ON COMMIT DROP"
+    let guard = "CREATE TEMP TABLE mismatch (found boolean CHECK (false)) ON COMMIT DROP"
+    [
+        "-X", "-w", "-q", "-v", "ON_ERROR_STOP=1", "-1",
+        "-c", stage, "-c", stage_copy(path), "-c", guard,
+        "-c", mismatch_query(table), "-c", column_upsert(table, columns)
+    ]
+}
+
+fn typed_rows(table: str) -> str {
+    "stage, LATERAL jsonb_populate_record(NULL::public.\"$table\", payload) AS typed"
+}
+
+fn mismatch_query(table: str) -> str {
+    let fields = "${typed_rows(table)}, LATERAL jsonb_each(payload) AS field"
+    let is_changed = "to_jsonb(typed) -> field.key IS DISTINCT FROM field.value"
+    "INSERT INTO mismatch SELECT true FROM $fields WHERE $is_changed LIMIT 1"
+}
+
+fn column_upsert(table: str, columns: Vec<str>) -> str {
+    let target = "INSERT INTO public.\"$table\" AS destination (${join_names(columns, "")})"
+    let select_rows = "SELECT ${join_names(columns, "typed.")} FROM ${typed_rows(table)}"
+    "$target $select_rows ON CONFLICT (\"id\") ${conflict_action(columns)}"
+}
+
+fn conflict_action(columns: Vec<str>) -> str {
+    let changed = value_columns(columns)
+    if changed.len() == 0 { return "DO NOTHING" }
+
+    let assignments: Vec<str> = []
+    for index in 0..changed.len() {
+        assignments.push("\"${changed[index]}\" = EXCLUDED.\"${changed[index]}\"")
+    }
+    let current = "ROW(${join_names(changed, "destination.")})::text"
+    let incoming = "ROW(${join_names(changed, "EXCLUDED.")})::text"
+    "DO UPDATE SET ${std.text.join(assignments, ", ")} WHERE $current IS DISTINCT FROM $incoming"
+}
+
+test "a file with only keys never updates rows" {
+    let columns: Vec<str> = ["id"]
+    assert conflict_action(columns) == "DO NOTHING"
+}

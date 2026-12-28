@@ -1,0 +1,75 @@
+namespace etl
+
+fn scan_columns(path: str) -> Vec<str> needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure } {
+    let input = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    let reader = std.io.FdLineReader.new(move input, "transfer", std.io.Options.bounded(MAX_RECORD_BYTES))
+    defer reader.close_quiet()
+
+    let columns: Vec<str> = []
+    let expected: Map<str, bool> = std.Map.new()
+
+    while reader.next_line()? is .Some(line) {
+        let names = read_names(line)?
+        if columns.len() == 0 {
+            columns = names.clone()
+            remember_names(names, mut expected)
+        }
+        if !has_same_names(names, expected) { fail ConnectorFailure {} }
+    }
+    columns
+}
+
+fn read_names(line: str) -> Vec<str> fails { std.json.Bad, ConnectorFailure } {
+    let document = std.json.Doc.parse(line)?
+    let root = document.root()
+    if !root.is_object() { fail ConnectorFailure {} }
+
+    let names: Vec<str> = []
+    let seen: Map<str, bool> = std.Map.new()
+    let fields = root.fields()
+
+    while fields.next(root) is .Some(field) {
+        let name = field.key_str()
+        if !is_identifier(name) || seen.contains_str(name) { fail ConnectorFailure {} }
+        seen.put(name.clone(), true)
+        names.push(name.clone())
+    }
+    names
+}
+
+fn remember_names(names: Vec<str>, mut expected: Map<str, bool>) {
+    for index in 0..names.len() { expected.put(names[index].clone(), true) }
+}
+
+fn has_same_names(names: Vec<str>, expected: Map<str, bool>) -> bool {
+    if names.len() != expected.len() { return false }
+    for index in 0..names.len() {
+        if !expected.contains_str(names[index]) { return false }
+    }
+    true
+}
+
+fn join_names(names: Vec<str>, prefix: str) -> str {
+    let joined: Vec<str> = []
+    for index in 0..names.len() { joined.push("$prefix\"${names[index]}\"") }
+    std.text.join(joined, ", ")
+}
+
+fn value_columns(columns: Vec<str>) -> Vec<str> {
+    let values: Vec<str> = []
+    for index in 0..columns.len() {
+        if columns[index] != "id" { values.push(columns[index].clone()) }
+    }
+    values
+}
+
+test "column names are identifiers that appear once" {
+    assert read_names(r#"{"id":1,"store_name":null}"#)?.len() == 2
+    let repeated: Option<Vec<str>> = try read_names(r#"{"id":1,"id":2}"#)
+    let quoted: Option<Vec<str>> = try read_names(r#"{"id":1,"a\"b":2}"#)
+    let array: Option<Vec<str>> = try read_names("[1]")
+    assert repeated is .None
+    assert quoted is .None
+    assert array is .None
+}

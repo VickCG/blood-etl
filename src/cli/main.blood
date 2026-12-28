@@ -47,11 +47,12 @@ fn configured_command(command: str, path: str) -> u8 needs { std.sys.Stdio, std.
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let arguments = std.os.args()
-    if arguments.len() == 3 && is_connector(arguments[0]) { return run_connector(arguments) }
+    if arguments.len() >= 3 && is_connector(arguments[0]) { return run_connector(arguments) }
     if arguments.len() == 2 { return configured_command(arguments[0], arguments[1]) }
     if arguments.len() != 3 || arguments[0] != "run" {
         std.sys.Stdio.eprintln("Connectors: pg-export TABLE DIR | pg-load FILE TABLE | parquet FILE DIR")
         std.sys.Stdio.eprintln("SQLite: sqlite-export DB DIR | sqlite-load FILE DB")
+        std.sys.Stdio.eprintln("Table columns: pg-load-columns FILE TABLE | sqlite-load-columns FILE DB TABLE")
         std.sys.Stdio.eprintln("Usage: blood-etl validate PLAN | run PLAN | inspect DIR | run INPUT.jsonl DIR")
         return EXIT_USAGE
     }

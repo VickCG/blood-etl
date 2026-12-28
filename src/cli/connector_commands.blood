@@ -3,14 +3,26 @@ namespace etl
 fn is_connector(command: str) -> bool {
     if command == "pg-export" || command == "pg-load" { return true }
     if command == "sqlite-export" || command == "sqlite-load" { return true }
+    if command == "pg-load-columns" || command == "sqlite-load-columns" { return true }
     command == "parquet"
+}
+
+fn count_operands(command: str) -> u64 {
+    if command == "sqlite-load-columns" { 3 } else { 2 }
+}
+
+fn check_operands(arguments: Vec<str>) fails { InvalidConnector } {
+    if arguments.len() != count_operands(arguments[0]) + 1 { fail InvalidConnector {} }
+    for index in 1..arguments.len() {
+        if !is_safe_path(arguments[index]) { fail InvalidConnector {} }
+    }
 }
 
 fn run_connector(arguments: Vec<str>) -> u8
     needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env } {
     try {
-        if !is_safe_path(arguments[1]) || !is_safe_path(arguments[2]) { fail InvalidConnector {} }
-        let result = dispatch_connector(arguments[0], arguments[1], arguments[2])?
+        check_operands(arguments)?
+        let result = dispatch_connector(arguments)?
         print_result(result)?
         0
     } catch {
@@ -25,12 +37,22 @@ fn run_connector(arguments: Vec<str>) -> u8
     }
 }
 
-fn dispatch_connector(command: str, first: str, second: str) -> str
+fn dispatch_connector(arguments: Vec<str>) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
+    let command = arguments[0].clone()
+    let first = arguments[1].clone()
+    let second = arguments[2].clone()
+
     if command == "parquet" { return write_parquet(first, second)? }
     if command == "pg-export" || command == "sqlite-export" {
         return export_rows(command, first, second)?
+    }
+    if command == "pg-load-columns" {
+        return std.json.encode(load_postgres_columns(first, second)?)
+    }
+    if command == "sqlite-load-columns" {
+        return std.json.encode(load_sqlite_columns(first, second, arguments[3])?)
     }
     let transfer = scan_transfer(first, 0)?
     if command == "pg-load" {

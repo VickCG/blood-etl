@@ -9,6 +9,7 @@ Notable changes to this project. There is no release yet.
 - Streaming JSONL and CSV pipelines with checkpoints and resume.
 - Typed casts, filters, defaults and JSON or YAML plans.
 - SQLite, PostgreSQL and Parquet connectors, with incremental export by id.
+- `pg-load-columns` and `sqlite-load-columns` load JSONL into the columns of an existing table and refuse values the column would change.
 
 ### Changed
 

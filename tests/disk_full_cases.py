@@ -112,6 +112,7 @@ class PostgresExportCase(DirectoryCase):
 
 class SqliteLoadCase(Case):
     name = "sqlite-load"
+    column = "payload"
 
     def prepare(self):
         rows = "".join(row_text(number, "b") for number in range(50, ROWS + 1))
@@ -120,7 +121,8 @@ class SqliteLoadCase(Case):
     def reset(self):
         super().reset()
         with sqlite3.connect(self.out / "target.db") as connection:
-            connection.execute("CREATE TABLE etl_rows(id INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
+            connection.execute(
+                f"CREATE TABLE etl_rows(id INTEGER PRIMARY KEY, {self.column} TEXT NOT NULL)")
             connection.executemany("INSERT INTO etl_rows VALUES(?, ?)",
                                    [(n, row_text(n, "a").strip()) for n in range(1, 101)])
         connection.close()
@@ -132,7 +134,7 @@ class SqliteLoadCase(Case):
             shutil.copytree(self.out, copy)
             connection = sqlite3.connect(copy / "target.db")
             assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-            rows = connection.execute("SELECT id, payload FROM etl_rows ORDER BY id").fetchall()
+            rows = connection.execute(f"SELECT id, {self.column} FROM etl_rows ORDER BY id").fetchall()
             connection.close()
         return rows
 
@@ -141,6 +143,15 @@ class SqliteLoadCase(Case):
 
     def check_after_failure(self, expected):
         assert self.published() in (self.before, expected), "database is partly loaded"
+
+
+class SqliteColumnLoadCase(SqliteLoadCase):
+    name = "sqlite-load-columns"
+    column = "name"
+
+    def arguments(self):
+        return ["sqlite-load-columns", str(self.inputs / "load.jsonl"),
+                str(self.out / "target.db"), "etl_rows"]
 
 
 class ParquetCase(Case):
@@ -167,4 +178,5 @@ class ParquetCase(Case):
             super().resume(run, expected)
 
 
-CASES = [LegacyCase, PipelineCase, SqliteExportCase, SqliteLoadCase, ParquetCase]
+CASES = [LegacyCase, PipelineCase, SqliteExportCase, SqliteLoadCase, SqliteColumnLoadCase,
+         ParquetCase]
