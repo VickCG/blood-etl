@@ -2,29 +2,83 @@
 
 High-performance ETL in a single binary. No infrastructure required.
 
-**Status: experimental.** The [native CSV and JSONL CLI](docs/pipelines.md) runs on Linux x86-64 with Blood 0.0.25. It supports [typed transformations](docs/typed-pipelines.md), configurable string projections and checkpoint recovery by byte offset. The tagline describes the project goal.
+**Status: experimental.** There is no release yet. The tagline describes the project goal, not a measured result.
 
-The first use case is exporting a file larger than available memory on a small Linux machine. If the job stops halfway through, the next run should resume from the last durable batch. A successful export must preserve valid duplicate rows and account for every rejected record.
+blood-etl is a command line tool that moves and cleans data on one Linux machine. It reads in bounded batches, writes checkpoints as it goes and resumes an interrupted job from the last durable batch. It is written in [Blood](https://github.com/anomalyco/blood).
 
-## First milestone
+## What works today
 
-1. Stream a finite JSONL file through bounded batches.
-2. Trim selected fields, validate required values and separate invalid rows.
-3. Write local output parts and publish a durable checkpoint.
-4. Interrupt a run and compare its resumed output with an uninterrupted reference run.
+| Area | Support |
+| --- | --- |
+| [Pipelines](docs/pipelines.md) | CSV and JSONL input and output, column selection, trimming, required fields, reject files |
+| [Typed pipelines](docs/typed-pipelines.md) | String, integer, float and boolean casts, casing, defaults, equality filters, JSON or YAML plans |
+| [Recovery](docs/recovery.md) | Checkpoints, resume by byte offset, checksums of committed output |
+| [Connectors](docs/connectors.md) | SQLite built in, PostgreSQL through `psql`, Parquet through DuckDB, incremental export by id |
 
-SQLite transfers are built into the executable. The optional [PostgreSQL and Parquet connectors](docs/connectors.md) use external clients. The [roadmap](ROADMAP.md) lists the proposed acceptance tests.
+## Requirements
 
-## Contributing
+- Linux x86-64 (x86-64-v3)
+- [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Clang 16 or later to build
+- Optional: `psql` for PostgreSQL commands and the DuckDB CLI for Parquet
 
-Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [engineering guide](docs/engineering.md). The guide covers module boundaries, failure handling and connector tests.
+## Quick start
 
-[Codex instructions](AGENTS.md) are shared with [Claude Code](CLAUDE.md) through a direct import. Edit AGENTS.md to change shared instructions. For documentation checks run `python3 scripts/check_docs.py` from the repository root.
+From a checkout of this repository:
+
+```sh
+blood pkg fetch
+blood build --release -o blood-etl
+binary="$PWD/blood-etl"
+work=$(mktemp -d)
+cp examples/typed-stores/plan.yaml examples/typed-stores/stores.csv "$work/"
+mkdir "$work/out"
+cd "$work"
+"$binary" run plan.yaml
+cat out/part-0.jsonl
+```
+
+The last command prints `{"store":"ABC","price":1.25,"active":true}`. The second input row is removed by the filter in [the plan](examples/typed-stores/plan.yaml).
+
+## Commands
+
+| Command | Action |
+| --- | --- |
+| `validate PLAN` | Check a plan without running it |
+| `run PLAN` | Run or resume a pipeline |
+| `inspect DIR` | Show the checkpoint of an output directory |
+| `run INPUT.jsonl DIR` | Run the [legacy fixed-schema runner](docs/legacy-runner.md) |
+| `sqlite-load FILE DB`, `sqlite-export DB DIR` | Transfer to and from SQLite |
+| `pg-load FILE TABLE`, `pg-export TABLE DIR` | Transfer to and from PostgreSQL |
+| `parquet FILE DIR` | Convert a JSONL file to Parquet |
+
+Exit codes: 0 success, 1 run failure, 2 invalid usage or plan, 3 completed with rejected rows.
+
+## Limitations
+
+- Inputs must be finite files that do not change during a run.
+- One process writes to an output directory on a trusted local filesystem.
+- A record is at most 1 MiB.
+- Power loss and network filesystems are untested.
+- The release executable is dynamically linked against glibc.
+
+## Project layout
+
+```text
+src/          Blood sources: cli, config, transforms, formats, runner, connectors
+tests/        Python integration tests
+benchmarks/   Performance scripts
+examples/     Runnable plans and input files
+docs/         Contracts, connectors, recovery and the engineering guide
+experiments/  Probes that are not part of the product
+scripts/      Repository checks
+```
+
+## Documentation and contributing
+
+The [roadmap](ROADMAP.md) lists what comes next and the [engineering guide](docs/engineering.md) describes the design. To contribute, start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as described in [SECURITY.md](SECURITY.md). Notable changes are listed in the [changelog](CHANGELOG.md).
+
+[Codex instructions](AGENTS.md) are shared with [Claude Code](CLAUDE.md) through a direct import. Edit AGENTS.md to change shared instructions.
 
 ## License
 
 [MIT](LICENSE)
-
-## Experiments
-
-The [Phase 0 Linux probe](experiments/phase0/README.md) includes a runnable Blood JSONL experiment, measurements and recovery limitations.

@@ -1,16 +1,48 @@
-# Contributing to the lightweight ETL project
+# Contributing to blood-etl
 
-This is a pre-bootstrap contribution guide. Contributions are covered by the [MIT license](LICENSE). Target the dev branch for integration. The Blood toolchain and private reporting channel still need to be confirmed before release.
+Contributions are covered by the [MIT license](LICENSE). Open pull requests against the `dev` branch.
 
-Read the [shared Blood conventions](.claude/rules/code-style.md) and run `python3 scripts/check_style.py` before submitting code.
+## Set up
+
+Build on Linux x86-64 with Blood 0.0.25 and Clang 16 or later. On other systems, use a Linux virtual machine. Python 3.11 or later runs the checks and integration tests. It is not needed by the executable.
+
+```sh
+blood pkg fetch
+blood build --release -o blood-etl
+```
+
+Blood sources live in `src`, grouped as the [engineering guide](docs/engineering.md#source-layout) describes. Follow the [shared Blood conventions](.claude/rules/code-style.md).
+
+## Checks
+
+Run these from the repository root.
+
+```sh
+python3 scripts/check_style.py
+blood lint
+blood test
+python3 tests/legacy_test.py ./blood-etl
+python3 tests/pipeline_test.py ./blood-etl
+python3 tests/typed_test.py ./blood-etl
+python3 tests/pending_export_test.py ./blood-etl
+python3 tests/first_checkpoint_test.py ./blood-etl
+```
+
+| Test | Also needs |
+| --- | --- |
+| first_checkpoint_test.py | strace |
+| connector_test.py | PostgreSQL server tools, psql, DuckDB and PyArrow |
+| recovery_test.py | strace, GNU time, systemd user scopes. See [recovery](docs/recovery.md) |
+
+For documentation changes run `python3 scripts/check_docs.py` and `git diff --check`. Keep project documentation in English.
 
 ## Change workflow
 
 1. Read [the engineering guide](docs/engineering.md). For a small fix, start with a failing test. For a public contract change, describe the user problem, example input/output, alternatives, compatibility impact and rollback plan in an issue or the PR.
 2. Work on a short-lived branch. Keep changes reviewable and separate refactors from behavior changes. Use synthetic fixtures and a disposable directory. Never attach customer files or connection strings.
-3. After package bootstrap, use the repository-pinned compiler, run `blood test` from the package and follow the build instructions in the project README. Include any failing seed or replay command. Until bootstrap, label examples as proposals.
+3. Use the pinned compiler and run the checks above. Include any failing seed or replay command. Label examples that do not run yet as proposals.
 4. Update interface documentation and the changelog for user-visible changes. Record a short architecture decision for changes to cursor semantics, persistence, delivery guarantees, dependency model or supported platforms.
-5. For suspected security issues, use the project's private reporting channel once enabled. Keep sensitive details out of public issues.
+5. Report suspected security problems as described in [SECURITY.md](SECURITY.md). Keep sensitive details out of public issues.
 
 ## Local documentation checks
 
@@ -27,7 +59,7 @@ Run `python3 scripts/check_docs.py` and `git diff --check` from the repository r
 
 ## Maintainer policy proposed for launch
 
-- Before inviting contributions, publish an English README with a tested offline quickstart, supported targets, limitations, exit codes and recovery example. Verify dependency licenses and redistribution notices. Add LICENSE, SECURITY.md with a tested private contact, CODE_OF_CONDUCT.md, issue forms and a PR template. Document who decides contested changes.
+- Before inviting contributions, test the private security contact, add CODE_OF_CONDUCT.md, verify dependency licenses and redistribution notices, and document who decides contested changes.
 - On pull requests run a clean pinned build, formatting check if supported, unit and contract tests, a small crash/restart test and a CLI smoke test. Keep untrusted PR jobs read-only without release credentials. Pin external actions to reviewed full commit SHAs and schedule dependency updates.
 - Run large memory tests, seeded crash tests and database integration tests separately on a schedule and before release. Avoid noisy wall-clock thresholds on shared CI runners.
 - Protect the default branch with passing required checks once configured. Seek independent review for changes affecting durability or public data exposure. A solo maintainer should record a second-pass review and residual risks when no reviewer is available.

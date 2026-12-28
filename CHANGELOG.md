@@ -1,0 +1,20 @@
+# Changelog
+
+Notable changes to this project. There is no release yet.
+
+## Unreleased
+
+### Added
+
+- Streaming JSONL and CSV pipelines with checkpoints and resume.
+- Typed casts, filters, defaults and JSON or YAML plans.
+- SQLite, PostgreSQL and Parquet connectors, with incremental export by id.
+
+### Changed
+
+- The repository is organized into `src`, `tests`, `docs`, `examples` and `benchmarks`. The Blood package is at the root, so build and test commands run from there.
+
+### Fixed
+
+- A run killed before its first checkpoint can resume.
+- Failed and interrupted exports no longer leave pending files behind.
