@@ -1,0 +1,102 @@
+namespace etl
+
+pub struct InputRecord {
+    pub fields: Vec<str>
+    pub document: std.json.Doc
+}
+
+pub enum Cell {
+    Text(str)
+    Null
+    Invalid(str)
+}
+
+fn rejected(row: u64, code: str, column: u64) -> Outcome {
+    .Reject(Rejection { row: row, code: code.clone(), column: column })
+}
+
+fn typed_record(line: str, projection: Projection, row: u64) -> Outcome {
+    if projection.pipeline.plan.format == "csv" {
+        if csv_fields(line, projection.order.len()) is .Some(fields) {
+            let record = InputRecord { fields: fields, document: std.json.Doc.new() }
+            return project_typed(record, projection, row)
+        }
+        return rejected(row, "E_CSV", 0)
+    }
+
+    try {
+        let document = std.json.Doc.parse(line)?
+        if !document.root().is_object() { return rejected(row, "E_OBJECT", 0) }
+        project_typed(InputRecord { fields: [], document: document }, projection, row)
+    } catch { std.json.Bad => rejected(row, "E_JSON", 0) }
+}
+
+fn read_scalar(node: std.json.DocNode) -> Cell {
+    if node.is_null() { return .Null }
+    if node.as_str() is .Some(value) { return .Text(value.clone()) }
+    if !node.is_number() && !node.is_bool() { return .Invalid("E_TYPE") }
+
+    let token = std.bytes.Bytes.new()
+    token.push_bytes(node.raw_bytes())
+    .Text(token.into_str_lossy())
+}
+
+fn read_cell(record: InputRecord, projection: Projection, index: u64) -> Cell {
+    if projection.pipeline.plan.format == "csv" {
+        return .Text(record.fields[projection.order[index]].clone())
+    }
+    let key = projection.pipeline.plan.columns[index].field.clone()
+    if record.document.root().get(key) is .Some(node) { return read_scalar(node) }
+    if projection.pipeline.rules[index].fallback is .Some(value) { return .Text(value.clone()) }
+    .Invalid("E_MISSING")
+}
+
+fn encode_cell(cell: Cell, column: Column, rule: Rule) -> Cell {
+    if cell is .Invalid(code) { return .Invalid(code.clone()) }
+    if cell is .Null {
+        if column.required { return .Invalid("E_REQUIRED") }
+        return .Text("null")
+    }
+    if cell is .Text(raw) {
+        let value = if column.trim { std.text.trim(raw).clone() } else { raw.clone() }
+        if column.required && value == "" { return .Invalid("E_REQUIRED") }
+        if cast_value(value, rule) is .Some(encoded) { return .Text(encoded) }
+    }
+    .Invalid("E_CAST")
+}
+
+fn matches_filter(value: str, rule: Rule) -> bool {
+    if rule.equals is .Some(expected) {
+        return cast_value(expected, rule) == .Some(value.clone())
+    }
+    true
+}
+
+fn project_typed(record: InputRecord, projection: Projection, row: u64) -> Outcome {
+    let output = std.bytes.Bytes.new()
+    let should_skip = false
+    output.push_str("{")
+
+    for index in 0..projection.pipeline.rules.len() {
+        let column = projection.pipeline.plan.columns[index].clone()
+        let rule = projection.pipeline.rules[index].clone()
+        let cell = read_cell(record, projection, index)
+        let encoded = encode_cell(cell, column, rule)
+        if encoded is .Invalid(code) { return rejected(row, code, index + 1) }
+        if encoded is .Text(value) {
+            should_skip = should_skip || !matches_filter(value, rule)
+            append_property(mut output, column.alias, value)
+        }
+    }
+
+    if should_skip { return .Skip }
+    output.push_str("}")
+    .Emit(output.into_str_lossy())
+}
+
+fn append_property(mut output: std.bytes.Bytes, alias: str, value: str) {
+    if output.len() > 1 { output.push_str(",") }
+    output.push_str(std.json.encode(alias))
+    output.push_str(":")
+    output.push_str(value)
+}

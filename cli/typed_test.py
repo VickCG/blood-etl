@@ -31,6 +31,13 @@ def test(root):
     out.mkdir()
     src = root / "stores.csv"
     src.write_text("active,price,name\ntrue,1.25, abc \nfalse,0,xyz\ntrue,no,secret\n")
+    columns = plan["plan"]["columns"]
+    for key in ("field", "alias"):
+        original = columns[1][key]
+        columns[1][key] = columns[0][key]
+        run(2, "validate")
+        columns[1][key] = original
+    assert not list(out.iterdir())
     state = run(3)
     assert state == run(3) and state["filtered"] == state["rejected"] == 1, state
     assert json.loads((out / "part-0.jsonl").read_text()) == dict(store="ABC", price=1.25, active=True)

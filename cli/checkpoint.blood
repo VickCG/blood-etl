@@ -1,0 +1,130 @@
+namespace etl
+
+@derive(std.Json)
+pub struct Progress {
+    pub version: u64
+    pub source: str
+    pub plan_id: u64
+    pub offset: u64
+    pub parts: u64
+    pub rows: u64
+    pub rejected: u64
+    pub checksum: u64
+    pub filtered: u64
+    pub seal: u64
+    pub complete: bool
+}
+
+const MAX_MANIFEST_BYTES: u64 = 4096
+const MAX_PART_BYTES: u64 = 10_485_760
+
+fn state_seal(progress: Progress) -> u64 {
+    let contents = std.bytes.Bytes.new()
+    contents.push_str("${progress.version}:${progress.source}:${progress.plan_id}")
+    contents.push_str(":${progress.offset}:${progress.parts}:${progress.rows}:${progress.rejected}")
+    contents.push_str(":${progress.checksum}:${progress.complete}")
+    if progress.version == 3 { contents.push_str(":${progress.filtered}") }
+    std.hash.xxh64(contents.view_of(), 0)
+}
+
+fn checkpoint(path: str, state: Progress) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(std.json.encode(state))
+    std.sys.Fs.write_durable(path, bytes.view_of(), .Stable)?
+}
+
+fn read_progress(path: str)
+    -> Progress needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
+    if std.sys.Fs.stat(path)?.len > MAX_MANIFEST_BYTES { fail Conflict {} }
+    let raw = std.sys.Fs.read_text(path)?
+    let text = normalize_manifest(raw)?
+    let progress = std.json.decode<Progress>(text)?
+    verify_progress(progress)?
+    progress
+}
+
+fn normalize_manifest(raw: str) -> str fails { std.json.Bad } {
+    let document = std.json.Doc.parse(raw)?
+    if document.root().get("filtered") is .Some(_) { return raw.clone() }
+    if document.root().get("version") is .Some(version) && version.as_u64() == .Some(2) {
+        let trimmed = std.text.trim(raw)
+        let buffer = std.bytes.Bytes.new()
+        buffer.push_str_range(trimmed, 0, std.text.len(trimmed) - 1)
+        buffer.push_str(r#","filtered":0}"#)
+        return buffer.into_str_lossy()
+    }
+    raw.clone()
+}
+
+fn verify_progress(progress: Progress) fails { Conflict } {
+    if progress.version != 2 && progress.version != 3 { fail Conflict {} }
+    if progress.version == 2 && progress.filtered != 0 { fail Conflict {} }
+    if progress.seal != state_seal(progress) { fail Conflict {} }
+    if progress.parts > progress.rows || progress.rows > progress.offset { fail Conflict {} }
+    if progress.rejected > progress.rows { fail Conflict {} }
+    if progress.filtered > progress.rows - progress.rejected { fail Conflict {} }
+
+    if progress.parts > 0 { return }
+    if progress.rows != 0 || progress.checksum != 0 { fail Conflict {} }
+    if progress.offset != 0 && !progress.complete { fail Conflict {} }
+}
+
+fn verify_file(path: str, seed: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, Conflict } {
+    if std.sys.Fs.stat(path)?.len > MAX_PART_BYTES { fail Conflict {} }
+    let contents = std.bytes.Bytes.new()
+    std.sys.Fs.read_into(path, mut contents)?
+    std.hash.xxh64(contents.view_of(), seed)
+}
+
+
+fn verify_parts(plan: Plan, progress: Progress) needs { std.sys.Fs } fails { std.sys.IoError, Conflict } {
+    let directory = plan.directory.clone()
+    let extension = plan.output.clone()
+    let digest: u64 = 0
+    for index in 0..progress.parts {
+        digest = verify_file("$directory/part-$index.$extension", digest)?
+        digest = verify_file("$directory/reject-$index.jsonl", digest)?
+    }
+    if digest != progress.checksum { fail Conflict {} }
+}
+
+fn identify_source(metadata: std.sys.Stat) -> str {
+    "${metadata.dev}:${metadata.inode}:${metadata.len}:${metadata.changed.ns}"
+}
+
+fn initial_progress(pipeline: Pipeline, source: str) -> Progress {
+    let encoded = std.bytes.Bytes.new()
+    let version: u64 = if pipeline.plan.version == 1 { 2 } else { 3 }
+    if version == 2 {
+        encoded.push_str(std.json.encode(pipeline.plan.clone()))
+    } else {
+        encoded.push_str(std.json.encode(pipeline.clone()))
+    }
+
+    Progress {
+        version: version, source: source.clone(), plan_id: std.hash.xxh64(encoded.view_of(), 0),
+        offset: 0, parts: 0, rows: 0, rejected: 0, filtered: 0,
+        checksum: 0, seal: 0, complete: false
+    }
+}
+
+fn restore_progress(pipeline: Pipeline, metadata: std.sys.Stat)
+    -> Progress needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
+    let initial = initial_progress(pipeline, identify_source(metadata))
+    let directory = pipeline.plan.directory.clone()
+    let path = "$directory/manifest.json"
+
+    if !std.sys.Fs.exists(path)? {
+        if std.sys.Fs.list(directory)?.len() != 0 { fail Conflict {} }
+        initial.seal = state_seal(initial)
+        checkpoint(path, initial)?
+        return initial
+    }
+
+    let saved = read_progress(path)?
+    if saved.version != initial.version || saved.plan_id != initial.plan_id { fail Conflict {} }
+    if saved.source != initial.source || saved.offset > metadata.len { fail Conflict {} }
+    if saved.complete && saved.offset != metadata.len { fail Conflict {} }
+    verify_parts(pipeline.plan, saved)?
+    saved
+}

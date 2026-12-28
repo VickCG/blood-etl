@@ -1,0 +1,50 @@
+namespace etl
+
+fn select_strings(line: str, plan: Plan) -> Option<Vec<str>> {
+    if plan.format == "csv" { return csv_fields(line, plan.columns.len()) }
+    try {
+        let document = std.json.Doc.parse(line)?
+        select_json_strings(document.root(), plan.columns)
+    } catch { std.json.Bad => .None }
+}
+
+fn select_json_strings(root: std.json.DocNode, columns: Vec<Column>) -> Option<Vec<str>> {
+    if !root.is_object() { return .None }
+    let values: Vec<str> = []
+    for index in 0..columns.len() {
+        if root.get(columns[index].field) is .Some(node) && node.as_str() is .Some(value) {
+            values.push(value)
+        } else { return .None }
+    }
+    .Some(values)
+}
+
+fn project_record(line: str, plan: Plan) -> Option<str> {
+    if select_strings(line, plan) is .Some(values) {
+        return encode_strings(values, plan)
+    }
+    .None
+}
+
+fn encode_strings(values: Vec<str>, plan: Plan) -> Option<str> {
+    let output = std.bytes.Bytes.new()
+    let is_json = plan.output == "jsonl"
+    if is_json { output.push_str("{") }
+    for index in 0..values.len() {
+        let value = values[index].clone()
+        if plan.columns[index].trim { value = std.text.trim(value) }
+        if plan.columns[index].required && value == "" { return .None }
+        if index > 0 { output.push_str(",") }
+        if is_json {
+            output.push_str(std.json.encode(plan.columns[index].alias))
+            output.push_str(":")
+            output.push_str(std.json.encode(value))
+        } else {
+            output.push_str("\"")
+            output.push_str(std.text.replace(value, "\"", "\"\""))
+            output.push_str("\"")
+        }
+    }
+    if is_json { output.push_str("}") }
+    .Some(output.into_str_lossy())
+}

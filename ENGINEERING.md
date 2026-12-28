@@ -29,12 +29,12 @@ Dependency direction: CLI wires concrete adapters to the runner. Runner and adap
 ## 2. Blood code conventions
 
 1. Pin a known working compiler and dependency resolutions. Record the exact build platform. Isolate toolchain upgrades in a separate change with recovery compatibility tests.
-2. Use the formatter from the pinned toolchain when available. Mirror its standard library naming. Default to snake_case for functions and locals, PascalCase for types. Include units such as max_batch_bytes and timeout_ms. Use domain types for offsets, row counts and schema versions where mixing them could corrupt state.
+2. Follow the [shared Blood conventions](.claude/rules/code-style.md). Use the formatter from the pinned toolchain when available. Mirror its standard library naming. Default to snake_case for functions and locals, PascalCase for types. Include units such as max_batch_bytes and timeout_ms. Use domain types for offsets, row counts and schema versions where mixing them could corrupt state.
 3. Prefer small explicit functions with early error returns. Use Blood's needs and fails declarations for dependencies and expected failures. Use provide at the composition boundary for live or test services. Confirm exact syntax against the pinned compiler.
 4. Parse raw settings once. Resolve column names to indices during planning. Keep borrowed data within the reader buffer lifetime. Copy only values that must survive the next read. Check offset arithmetic and allocation sizes.
 5. Treat malformed input, permissions, timeouts and full disks as recoverable program errors with actionable diagnostics. Reserve assertions for internal invariants. Never discard a flush, close or synchronization failure.
 6. Keep foreign calls in a single adapter per library. Document ownership, lifetime, cleanup, supported platforms, license and binary-size impact. Prefer a tested library over custom database protocols or Parquet codecs.
-7. Comments explain invariants and tradeoffs. Public contracts document units, null semantics, ownership, failure behavior and replay guarantees. Avoid unrelated formatting changes.
+7. Document invariants and tradeoffs in this guide and behavioral tests. Public contracts document units, null semantics, ownership, failure behavior and replay guarantees. Avoid unrelated formatting changes.
 
 ## 3. Execution contract
 

@@ -1,51 +1,72 @@
 namespace etl
 
-// The persisted cursor counts consumed bytes, excluding unread buffered data.
+const READ_CHUNK_BYTES: u64 = 65_536
+const MAX_RECORD_BYTES: u64 = 1_048_576
+const QUOTE: u8 = 34
+const COMMA: u8 = 44
+const NEWLINE: u8 = 10
+const CARRIAGE_RETURN: u8 = 13
+
 pub struct Cursor {
     pub offset: u64
-    pub pos: u64
-    pub buf: std.bytes.Bytes
+    pub position: u64
+    pub buffer: std.bytes.Bytes
 }
 
-fn next_record(fd: std.os.Fd, mut cursor: Cursor, csv: bool) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
-    let line = std.bytes.Bytes.new()
-    let quoted = false
-    let field_start = true
-    let closing = false
-    loop {
-        if cursor.pos == cursor.buf.len() {
-            cursor.buf.clear()
-            cursor.pos = 0
-            if std.sys.Fs.read_at(fd, cursor.offset, 65536, mut cursor.buf)? == 0 {
-                if quoted { fail Conflict {} }
-                if line.len() == 0 { return .None }
-                return .Some(line.to_str()?)
-            }
-        }
-        let b = cursor.buf.byte(cursor.pos)
-        cursor.pos += 1
-        cursor.offset += 1
-        if csv {
-            if b == 34 {
-                if quoted {
-                    quoted = false
-                    closing = true
-                } else if field_start || closing {
-                    quoted = true
-                    closing = false
-                }
-            } else {
-                closing = false
-            }
-            field_start = !quoted && b == 44
-        }
-        if !quoted && b == 10 {
-            if line.len() > 0 && line.byte(line.len() - 1) == 13 {
-                return .Some(line.to_str_range(0, line.len() - 1)?)
-            }
-            return .Some(line.to_str()?)
-        }
-        if line.len() >= 1_048_576 { fail Conflict {} }
-        line.push_byte(b)
+@derive(Copy)
+pub struct CsvBoundary {
+    pub is_quoted: bool
+    pub is_field_start: bool
+    pub is_closing: bool
+}
+
+fn advance_boundary(mut boundary: CsvBoundary, byte: u8) {
+    if byte != QUOTE {
+        boundary.is_closing = false
+    } else if boundary.is_quoted {
+        boundary.is_quoted = false
+        boundary.is_closing = true
+    } else if boundary.is_field_start || boundary.is_closing {
+        boundary.is_quoted = true
+        boundary.is_closing = false
     }
+    boundary.is_field_start = !boundary.is_quoted && byte == COMMA
+}
+
+fn has_input(input: std.os.Fd, mut cursor: Cursor)
+    -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if cursor.position < cursor.buffer.len() { return true }
+
+    cursor.buffer.clear()
+    cursor.position = 0
+    std.sys.Fs.read_at(input, cursor.offset, READ_CHUNK_BYTES, mut cursor.buffer)? > 0
+}
+
+fn decode_line(line: std.bytes.Bytes) -> str fails { std.Malformed } {
+    if line.len() > 0 && line.byte(line.len() - 1) == CARRIAGE_RETURN {
+        return line.to_str_range(0, line.len() - 1)?
+    }
+    line.to_str()?
+}
+
+fn next_record(input: std.os.Fd, mut cursor: Cursor, format: str)
+    -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
+    let line = std.bytes.Bytes.new()
+    let boundary = CsvBoundary { is_quoted: false, is_field_start: true, is_closing: false }
+    let is_csv = format == "csv"
+
+    while has_input(input, mut cursor)? {
+        let byte = cursor.buffer.byte(cursor.position)
+        cursor.position += 1
+        cursor.offset += 1
+
+        if is_csv { advance_boundary(mut boundary, byte) }
+        if !boundary.is_quoted && byte == NEWLINE { return .Some(decode_line(line)?) }
+        if line.len() >= MAX_RECORD_BYTES { fail Conflict {} }
+        line.push_byte(byte)
+    }
+
+    if boundary.is_quoted { fail Conflict {} }
+    if line.len() == 0 { return .None }
+    .Some(line.to_str()?)
 }

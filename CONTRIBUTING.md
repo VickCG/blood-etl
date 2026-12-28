@@ -2,6 +2,8 @@
 
 This is a pre-bootstrap contribution guide. Contributions are covered by the [MIT license](LICENSE). Target the dev branch for integration. The Blood toolchain and private reporting channel still need to be confirmed before release.
 
+Read the [shared Blood conventions](.claude/rules/code-style.md) and run `python3 scripts/check_style.py` before submitting code.
+
 ## Change workflow
 
 1. Read [the engineering guide](ENGINEERING.md). For a small fix, start with a failing test. For a public contract change, describe the user problem, example input/output, alternatives, compatibility impact and rollback plan in an issue or the PR.

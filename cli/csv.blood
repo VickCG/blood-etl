@@ -1,0 +1,71 @@
+namespace etl
+
+pub struct CsvField {
+    pub bytes: std.bytes.Bytes
+    pub is_quoted: bool
+    pub is_closed: bool
+}
+
+fn accept_quote(mut field: CsvField) -> bool {
+    if field.is_quoted {
+        field.is_quoted = false
+        field.is_closed = true
+        return true
+    }
+    if field.is_closed {
+        field.bytes.push_byte(QUOTE)
+        field.is_closed = false
+    } else if field.bytes.len() > 0 { return false }
+
+    field.is_quoted = true
+    true
+}
+
+fn csv_fields(line: str, count: u64) -> Option<Vec<str>> {
+    let values: Vec<str> = []
+    let field = CsvField { bytes: std.bytes.Bytes.new(), is_quoted: false, is_closed: false }
+
+    for index in 0..std.text.len(line) {
+        if values.len() >= count { return .None }
+        let byte = std.text.byte(line, index)
+        if byte == QUOTE && !accept_quote(mut field) { return .None }
+        if byte == QUOTE { continue }
+        if byte == COMMA && !field.is_quoted {
+            values.push(std.mem.take(mut field.bytes).into_str_lossy())
+            field.is_closed = false
+            continue
+        }
+        if field.is_closed { return .None }
+        field.bytes.push_byte(byte)
+    }
+
+    if field.is_quoted || values.len() + 1 != count { return .None }
+    values.push(field.bytes.into_str_lossy())
+    .Some(values)
+}
+
+fn index_header(names: Vec<str>) -> Map<str, u64> fails { Conflict } {
+    let positions: Map<str, u64> = std.Map.new()
+    for index in 0..names.len() {
+        if positions.contains_str(names[index]) { fail Conflict {} }
+        positions.put(names[index].clone(), index)
+    }
+    positions
+}
+
+fn resolve_header(line: str, columns: Vec<Column>) -> Vec<u64> fails { Conflict } {
+    if csv_fields(line, columns.len()) is .Some(names) {
+        return match_columns(columns, index_header(names)?)?
+    }
+    fail Conflict {}
+}
+
+fn match_columns(columns: Vec<Column>, positions: Map<str, u64>) -> Vec<u64> fails { Conflict } {
+    let order: Vec<u64> = []
+    for index in 0..columns.len() {
+        if positions.get_cloned_str(columns[index].field) is .Some(position) {
+            order.push(position)
+        } else { fail Conflict {} }
+    }
+    order
+}
