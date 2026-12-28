@@ -4,7 +4,7 @@ What changed for a user or contributor? Include a minimal example if relevant.
 
 ## Verification
 
-List checks run, skipped checks and remaining risks. Include a seed or reproduction steps for bug fixes.
+List checks run, including the style and layer checks, skipped checks and remaining risks. Include a seed or reproduction steps for bug fixes.
 
 ## Compatibility and operations
 

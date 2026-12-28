@@ -9,3 +9,9 @@ fn has_only_leftovers(directory: str, state_name: str)
     }
     true
 }
+
+fn sync_file(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.sync(file, .Stable)?
+}

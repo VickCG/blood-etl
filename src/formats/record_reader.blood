@@ -1,11 +1,7 @@
 namespace etl
 
-const READ_CHUNK_BYTES: u64 = 65_536
-const MAX_RECORD_BYTES: u64 = 1_048_576
 const QUOTE: u8 = 34
 const COMMA: u8 = 44
-const NEWLINE: u8 = 10
-const CARRIAGE_RETURN: u8 = 13
 
 pub struct Cursor {
     pub offset: u64

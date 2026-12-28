@@ -64,7 +64,7 @@ Exit codes: 0 success, 1 run failure, 2 invalid usage or plan, 3 completed with 
 ## Project layout
 
 ```text
-src/          Blood sources: cli, config, transforms, formats, runner, connectors
+src/          Blood sources: core, formats, transforms, config, storage, runner, connectors, cli
 tests/        Python integration tests
 benchmarks/   Performance scripts
 examples/     Runnable plans and input files
@@ -75,7 +75,7 @@ scripts/      Repository checks
 
 ## Documentation and contributing
 
-The [roadmap](ROADMAP.md) lists what comes next and the [engineering guide](docs/engineering.md) describes the design. To contribute, start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as described in [SECURITY.md](SECURITY.md). Notable changes are listed in the [changelog](CHANGELOG.md).
+The [roadmap](ROADMAP.md) lists what comes next, the [engineering guide](docs/engineering.md) describes the design and the [structure rules](.claude/rules/project-structure.md) say where code goes. To contribute, start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as described in [SECURITY.md](SECURITY.md). Notable changes are listed in the [changelog](CHANGELOG.md).
 
 [Codex instructions](AGENTS.md) are shared with [Claude Code](CLAUDE.md) through a direct import. Edit AGENTS.md to change shared instructions.
 

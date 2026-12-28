@@ -11,7 +11,7 @@ blood pkg fetch
 blood build --release -o blood-etl
 ```
 
-Blood sources live in `src`, grouped as the [engineering guide](docs/engineering.md#source-layout) describes. Follow the [shared Blood conventions](.claude/rules/code-style.md).
+Blood sources live in `src`, one directory per layer. Read the [project structure rules](.claude/rules/project-structure.md) before adding a file, and follow the [Blood conventions](.claude/rules/code-style.md). Both apply to people and coding agents.
 
 ## Checks
 
@@ -19,6 +19,7 @@ Run these from the repository root.
 
 ```sh
 python3 scripts/check_style.py
+python3 scripts/check_layers.py
 blood lint
 blood test
 python3 tests/legacy_test.py ./blood-etl

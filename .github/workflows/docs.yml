@@ -12,3 +12,5 @@ jobs:
       - run: python3 scripts/check_docs.py
       - run: python3 scripts/test_style.py
       - run: python3 scripts/check_style.py
+      - run: python3 scripts/test_layers.py
+      - run: python3 scripts/check_layers.py

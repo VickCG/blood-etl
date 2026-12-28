@@ -25,7 +25,7 @@ fn run_command(command: str, path: str) -> u8 needs { std.sys.Stdio, std.sys.Fs 
         return 0
     }
 
-    let progress = execute(pipeline)?
+    let progress = run_pipeline(pipeline)?
     print_result(std.json.encode(progress))?
     if progress.rejected > 0 { EXIT_REJECTS } else { 0 }
 }

@@ -1,0 +1,7 @@
+namespace etl
+
+@derive(Copy)
+pub struct ConnectorFailure {}
+
+@derive(Copy)
+pub struct InvalidConnector {}

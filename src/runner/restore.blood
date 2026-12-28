@@ -1,0 +1,44 @@
+namespace etl
+
+fn verify_file(path: str, seed: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, Conflict } {
+    if std.sys.Fs.stat(path)?.len > MAX_PART_BYTES { fail Conflict {} }
+    let contents = std.bytes.Bytes.new()
+    std.sys.Fs.read_into(path, mut contents)?
+    std.hash.xxh64(contents.view_of(), seed)
+}
+
+fn verify_parts(plan: Plan, progress: Progress) needs { std.sys.Fs } fails { std.sys.IoError, Conflict } {
+    let directory = plan.directory.clone()
+    let extension = plan.output.clone()
+    let digest: u64 = 0
+    for index in 0..progress.parts {
+        digest = verify_file("$directory/part-$index.$extension", digest)?
+        digest = verify_file("$directory/reject-$index.jsonl", digest)?
+    }
+    if digest != progress.checksum { fail Conflict {} }
+}
+
+fn identify_source(metadata: std.sys.Stat) -> str {
+    "${metadata.dev}:${metadata.inode}:${metadata.len}:${metadata.changed.ns}"
+}
+
+fn restore_progress(pipeline: Pipeline, metadata: std.sys.Stat)
+    -> Progress needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
+    let initial = initial_progress(pipeline, identify_source(metadata))
+    let directory = pipeline.plan.directory.clone()
+    let path = "$directory/manifest.json"
+
+    if !std.sys.Fs.exists(path)? {
+        if !has_only_leftovers(directory, "manifest.json")? { fail Conflict {} }
+        initial.seal = state_seal(initial)
+        checkpoint(path, initial)?
+        return initial
+    }
+
+    let saved = read_progress(path)?
+    if saved.version != initial.version || saved.plan_id != initial.plan_id { fail Conflict {} }
+    if saved.source != initial.source || saved.offset > metadata.len { fail Conflict {} }
+    if saved.complete && saved.offset != metadata.len { fail Conflict {} }
+    verify_parts(pipeline.plan, saved)?
+    saved
+}

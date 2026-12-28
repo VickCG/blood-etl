@@ -6,31 +6,18 @@ Proposed v0.1 design. Target Linux x86-64, one local process, one writer, a fini
 
 Use a modular monolith with a pull-based pipeline. Start with functions and concrete types. Introduce a port when a real adapter or failure-injection test needs substitution. A port describes behavior and can be implemented with Blood services or simple functions.
 
-| Module | Owns | Boundary |
-| --- | --- | --- |
-| cli | Arguments, signal handling, stdout JSON, stderr progress, exit codes | Invokes runner once. No parsing of data rows |
-| config | Strict, versioned YAML decoding and validation into a typed plan | Reject unknown keys, duplicate keys, unsafe tags, invalid limits and unsupported combinations before opening output |
-| core | Schema, field values, immutable plan, cursor types, batch limits, error classification | No filesystem, database, clock or environment access |
-| transforms | Trim, projection, explicit casts, required-field checks | Pure ordered operations. Preserve source position and reason for every rejection |
-| runner | Pull loop, retry policy, cancellation and commit state machine | Depends on core and narrow ports. No format-specific branching inside the row loop |
-| adapters | Source readers, output encoders, filesystem durability and checkpoint storage | Translate vendor failures into typed errors. Close resources on every exit |
-| tests | Synthetic fixtures, failure injection, contract suites, end-to-end runs | Validate output with an independent reader |
+The [project structure rules](../.claude/rules/project-structure.md) define each source layer, what it owns and which layers it may use. The command line wires adapters to the runner. Core depends on nothing.
 
-Dependency direction: CLI wires concrete adapters to the runner. Runner and adapters depend on core contracts. Core has no dependency on either. Keep these logical boundaries in one package until an independently reusable component justifies a split.
+### Decision: one package with layered directories
 
-### Source layout
+Blood compiles every directory under src into one package and the `etl` namespace. `scripts/check_layers.py` checks the direction of dependencies in CI.
 
-| Directory | Contents |
+| Alternative | Why not |
 | --- | --- |
-| src/cli | Entry point, command dispatch, exit codes |
-| src/config | Plan types, JSON and YAML loading, validation |
-| src/transforms | Typed casts, filters and string projections |
-| src/formats | CSV fields and record boundaries |
-| src/runner | Batches, checkpoints, restore and the legacy JSONL runner |
-| src/connectors | PostgreSQL, SQLite, Parquet, incremental export and external clients |
-| tests | Python integration tests. Blood unit tests stay beside the code they test |
+| One namespace per layer | Every use across layers needs a qualified name, and the compiler still allows either direction |
+| A workspace with one package per layer | Adds manifests and public surfaces before any layer is reused on its own |
 
-Blood compiles every directory into one package and one namespace, so the compiler does not enforce these boundaries. Reviews do.
+Consequences: names are unique across the whole product, and the check reads source text, so reviews still cover what it cannot see. Revisit when another program needs one layer without the rest.
 
 ### Patterns and limits
 

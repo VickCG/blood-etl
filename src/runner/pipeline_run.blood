@@ -1,11 +1,6 @@
 namespace etl
 
-pub struct Projection {
-    pub pipeline: Pipeline
-    pub order: Vec<u64>
-}
-
-pub struct Export {
+pub struct PipelineRun {
     pub projection: Projection
     pub progress: Progress
     pub cursor: Cursor
@@ -25,8 +20,8 @@ fn read_order(input: std.os.Fd, mut cursor: Cursor, pipeline: Pipeline)
     order
 }
 
-fn prepare_export(input: std.os.Fd, pipeline: Pipeline)
-    -> Export needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
+fn prepare_run(input: std.os.Fd, pipeline: Pipeline)
+    -> PipelineRun needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
     let metadata = std.sys.Fs.stat_fd(input)?
     if !(metadata.kind is .File) { fail Conflict {} }
 
@@ -38,13 +33,13 @@ fn prepare_export(input: std.os.Fd, pipeline: Pipeline)
         cursor = Cursor { offset: progress.offset, position: 0, buffer: std.bytes.Bytes.new() }
     }
 
-    Export {
+    PipelineRun {
         projection: Projection { pipeline: pipeline.clone(), order: order },
         progress: progress, cursor: cursor, input_bytes: metadata.len
     }
 }
 
-fn execute(pipeline: Pipeline)
+fn run_pipeline(pipeline: Pipeline)
     -> Progress needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
     let directory = pipeline.plan.directory.clone()
     let lock = std.sys.Fs.open(directory, .Read)?
@@ -53,7 +48,7 @@ fn execute(pipeline: Pipeline)
 
     let input = std.sys.Fs.open(pipeline.plan.input, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move input)
-    let job = prepare_export(input, pipeline)?
+    let job = prepare_run(input, pipeline)?
 
     while job.cursor.offset < job.input_bytes {
         let batch = read_batch(input, mut job)?

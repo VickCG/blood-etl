@@ -9,12 +9,6 @@ const CONNECTOR_TIMEOUT_NS: u64 = 300_000_000_000
 const MAX_CONNECTION_RETRIES: u64 = 3
 const INITIAL_BACKOFF_NS: i64 = 250_000_000
 
-@derive(Copy)
-pub struct ConnectorFailure {}
-
-@derive(Copy)
-pub struct InvalidConnector {}
-
 fn is_safe_path(path: str) -> bool {
     if path == "" || std.text.starts_with(path, "-") { return false }
     for index in 0..std.text.len(path) {

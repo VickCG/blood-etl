@@ -1,33 +1,5 @@
 namespace etl
 
-@derive(std.Json)
-pub struct Rule {
-    pub kind: str
-    pub casing: str
-    pub fallback: Option<str>
-    pub equals: Option<str>
-}
-
-@derive(std.Json)
-pub struct Pipeline {
-    pub plan: Plan
-    pub header: bool
-    pub rules: Vec<Rule>
-}
-
-@derive(std.Json)
-pub struct Rejection {
-    pub row: u64
-    pub code: str
-    pub column: u64
-}
-
-pub enum Outcome {
-    Emit(str)
-    Skip
-    Reject(Rejection)
-}
-
 fn cast_number(number: std.json.DocNode, kind: str) -> Option<str> {
     if !number.is_number() { return .None }
     if kind == "integer" && number.as_i64() is .Some(integer) {
@@ -55,30 +27,6 @@ fn cast_value(raw: str, rule: Rule) -> Option<str> {
         let document = std.json.Doc.parse(raw)?
         cast_number(document.root(), rule.kind)
     } catch { std.json.Bad => .None }
-}
-
-fn validate_rules(pipeline: Pipeline) fails { InvalidPlan } {
-    if pipeline.plan.output != "jsonl" { fail InvalidPlan {} }
-    if pipeline.header && pipeline.plan.format != "csv" { fail InvalidPlan {} }
-    if pipeline.rules.len() != pipeline.plan.columns.len() { fail InvalidPlan {} }
-    for index in 0..pipeline.rules.len() {
-        validate_rule(pipeline.rules[index].clone())?
-    }
-}
-
-fn validate_rule(rule: Rule) fails { InvalidPlan } {
-    let is_numeric = rule.kind == "integer" || rule.kind == "float"
-    let is_string = rule.kind == "string"
-    let has_case_change = rule.casing == "upper" || rule.casing == "lower"
-    if !is_numeric && !is_string && rule.kind != "boolean" { fail InvalidPlan {} }
-    if rule.casing != "keep" && !(is_string && has_case_change) { fail InvalidPlan {} }
-
-    if rule.fallback is .Some(default_value) && cast_value(default_value, rule) is .None {
-        fail InvalidPlan {}
-    }
-    if rule.equals is .Some(expected) && cast_value(expected, rule) is .None {
-        fail InvalidPlan {}
-    }
 }
 
 test "integer casts reject invalid input without rounding" {

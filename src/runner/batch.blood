@@ -12,7 +12,7 @@ fn new_batch() -> Batch {
     Batch { accepted: std.bytes.Bytes.new(), rejected: std.bytes.Bytes.new() }
 }
 
-fn append_record(mut batch: Batch, mut job: Export, line: str) {
+fn append_record(mut batch: Batch, mut job: PipelineRun, line: str) {
     job.progress.rows += 1
     let row = job.progress.rows
     if job.progress.version == 2 {
@@ -39,7 +39,7 @@ fn append_record(mut batch: Batch, mut job: Export, line: str) {
     }
 }
 
-fn read_batch(input: std.os.Fd, mut job: Export)
+fn read_batch(input: std.os.Fd, mut job: PipelineRun)
     -> Batch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
     let batch = new_batch()
     let start = job.cursor.offset
@@ -58,7 +58,7 @@ fn read_batch(input: std.os.Fd, mut job: Export)
     batch
 }
 
-fn commit_batch(mut job: Export, batch: Batch) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn commit_batch(mut job: PipelineRun, batch: Batch) needs { std.sys.Fs } fails { std.sys.IoError } {
     let directory = job.projection.pipeline.plan.directory.clone()
     let extension = job.projection.pipeline.plan.output.clone()
     let index = job.progress.parts

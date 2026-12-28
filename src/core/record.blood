@@ -1,0 +1,19 @@
+namespace etl
+
+@derive(std.Json)
+pub struct Rejection {
+    pub row: u64
+    pub code: str
+    pub column: u64
+}
+
+pub enum Outcome {
+    Emit(str)
+    Skip
+    Reject(Rejection)
+}
+
+pub struct Projection {
+    pub pipeline: Pipeline
+    pub order: Vec<u64>
+}

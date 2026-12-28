@@ -1,0 +1,25 @@
+namespace etl
+
+fn validate_rules(pipeline: Pipeline) fails { InvalidPlan } {
+    if pipeline.plan.output != "jsonl" { fail InvalidPlan {} }
+    if pipeline.header && pipeline.plan.format != "csv" { fail InvalidPlan {} }
+    if pipeline.rules.len() != pipeline.plan.columns.len() { fail InvalidPlan {} }
+    for index in 0..pipeline.rules.len() {
+        validate_rule(pipeline.rules[index].clone())?
+    }
+}
+
+fn validate_rule(rule: Rule) fails { InvalidPlan } {
+    let is_numeric = rule.kind == "integer" || rule.kind == "float"
+    let is_string = rule.kind == "string"
+    let has_case_change = rule.casing == "upper" || rule.casing == "lower"
+    if !is_numeric && !is_string && rule.kind != "boolean" { fail InvalidPlan {} }
+    if rule.casing != "keep" && !(is_string && has_case_change) { fail InvalidPlan {} }
+
+    if rule.fallback is .Some(default_value) && cast_value(default_value, rule) is .None {
+        fail InvalidPlan {}
+    }
+    if rule.equals is .Some(expected) && cast_value(expected, rule) is .None {
+        fail InvalidPlan {}
+    }
+}

@@ -1,0 +1,7 @@
+namespace etl
+
+@derive(Copy)
+pub struct Conflict {}
+
+@derive(Copy)
+pub struct InvalidPlan {}

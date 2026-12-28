@@ -1,13 +1,13 @@
 namespace etl
 
 @derive(std.Json)
-pub struct Row {
+pub struct LegacyRow {
     pub id: u64
     pub name: str
 }
 
 @derive(std.Json)
-pub struct State {
+pub struct LegacyState {
     pub version: u64
     pub source: str
     pub parts: u64
@@ -16,21 +16,18 @@ pub struct State {
     pub complete: bool
 }
 
-@derive(Copy)
-pub struct Conflict {}
-
-fn transform(line: str) -> Option<str> {
+fn transform_legacy_row(line: str) -> Option<str> {
     try {
-        let row = std.json.decode<Row>(line)?
+        let row = std.json.decode<LegacyRow>(line)?
         let name = std.text.trim(row.name)
         if name == "" { return .None }
-        .Some(std.json.encode(Row { id: row.id, name: name }))
+        .Some(std.json.encode(LegacyRow { id: row.id, name: name }))
     } catch {
         std.json.Bad => .None
     }
 }
 
-fn save(path: str, state: State) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn save_legacy_state(path: str, state: LegacyState) needs { std.sys.Fs } fails { std.sys.IoError } {
     let contents = std.bytes.Bytes.new()
     contents.push_str(std.json.encode(state))
     std.sys.Fs.write_durable(path, contents.view_of(), .Stable)?
@@ -50,22 +47,22 @@ fn persist_part(path: str, contents: std.bytes.Bytes, action: PartAction)
 }
 
 fn restore_legacy(directory: str, source: str)
-    -> State needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
+    -> LegacyState needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
     let path = "$directory/manifest.json"
-    let state = State { version: 1, source: source.clone(), parts: 0, rows: 0, rejected: 0, complete: false }
+    let state = LegacyState { version: 1, source: source.clone(), parts: 0, rows: 0, rejected: 0, complete: false }
     if std.sys.Fs.exists(path)? {
         if std.sys.Fs.stat(path)?.len > MAX_MANIFEST_BYTES { fail Conflict {} }
-        state = std.json.decode<State>(std.sys.Fs.read_text(path)?)?
+        state = std.json.decode<LegacyState>(std.sys.Fs.read_text(path)?)?
         if state.version != 1 || state.source != source { fail Conflict {} }
     } else {
         if !has_only_leftovers(directory, "manifest.json")? { fail Conflict {} }
-        save(path, state)?
+        save_legacy_state(path, state)?
     }
     if state.parts == 0 && (state.rows != 0 || state.rejected != 0) { fail Conflict {} }
     state
 }
 
-fn read_legacy_batch(mut reader: std.io.FdLineReader, mut state: State)
+fn read_legacy_batch(mut reader: std.io.FdLineReader, mut state: LegacyState)
     -> Batch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.io.TooLong } {
     let batch = new_batch()
     while batch.accepted.len() + batch.rejected.len() < TARGET_BATCH_BYTES {
@@ -76,9 +73,9 @@ fn read_legacy_batch(mut reader: std.io.FdLineReader, mut state: State)
     batch
 }
 
-fn append_legacy_row(mut batch: Batch, mut state: State, line: str) {
+fn append_legacy_row(mut batch: Batch, mut state: LegacyState, line: str) {
     state.rows += 1
-    if transform(line) is .Some(value) {
+    if transform_legacy_row(line) is .Some(value) {
         batch.accepted.push_str("$value\n")
         return
     }
@@ -86,9 +83,9 @@ fn append_legacy_row(mut batch: Batch, mut state: State, line: str) {
     batch.rejected.push_str("${state.rows}\n")
 }
 
-fn replay_legacy(mut reader: std.io.FdLineReader, directory: str, saved: State)
-    -> State needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.io.TooLong, Conflict } {
-    let state = State {
+fn replay_legacy(mut reader: std.io.FdLineReader, directory: str, saved: LegacyState)
+    -> LegacyState needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.io.TooLong, Conflict } {
+    let state = LegacyState {
         version: 1, source: saved.source.clone(), parts: 0,
         rows: 0, rejected: 0, complete: saved.complete
     }
@@ -105,14 +102,14 @@ fn replay_legacy(mut reader: std.io.FdLineReader, directory: str, saved: State)
         state.parts += 1
         let has_mismatch = state.rows != saved.rows || state.rejected != saved.rejected
         if state.parts == saved.parts && has_mismatch { fail Conflict {} }
-        if state.parts > saved.parts { save("$directory/manifest.json", state)? }
+        if state.parts > saved.parts { save_legacy_state("$directory/manifest.json", state)? }
     }
     if state.parts < saved.parts { fail Conflict {} }
     state
 }
 
 fn run_legacy(input: str, directory: str)
-    -> State needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, Conflict } {
+    -> LegacyState needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, Conflict } {
     let lock = std.sys.Fs.open(directory, .Read)?
     defer std.sys.Fs.close_quiet(move lock)
     std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
@@ -129,16 +126,16 @@ fn run_legacy(input: str, directory: str)
     if identify_source(end) != state.source { fail Conflict {} }
     if !state.complete {
         state.complete = true
-        save(path, state)?
+        save_legacy_state(path, state)?
     }
     state
 }
 
 test "trim and preserve large integers" {
-    assert transform(r#"{"id":9007199254740993,"name":"  Hà Nội "}"#) == .Some(r#"{"id":9007199254740993,"name":"Hà Nội"}"#)
+    assert transform_legacy_row(r#"{"id":9007199254740993,"name":"  Hà Nội "}"#) == .Some(r#"{"id":9007199254740993,"name":"Hà Nội"}"#)
 }
 
 test "reject invalid rows" {
-    assert transform("bad") is .None
-    assert transform(r#"{"id":0,"name":"  "}"#) is .None
+    assert transform_legacy_row("bad") is .None
+    assert transform_legacy_row(r#"{"id":0,"name":"  "}"#) is .None
 }

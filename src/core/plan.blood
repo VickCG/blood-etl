@@ -1,0 +1,34 @@
+namespace etl
+
+@derive(std.Json)
+pub struct Column {
+    pub field: str
+    pub alias: str
+    pub trim: bool
+    pub required: bool
+}
+
+@derive(std.Json)
+pub struct Plan {
+    pub version: u64
+    pub input: str
+    pub directory: str
+    pub format: str
+    pub output: str
+    pub columns: Vec<Column>
+}
+
+@derive(std.Json)
+pub struct Rule {
+    pub kind: str
+    pub casing: str
+    pub fallback: Option<str>
+    pub equals: Option<str>
+}
+
+@derive(std.Json)
+pub struct Pipeline {
+    pub plan: Plan
+    pub header: bool
+    pub rules: Vec<Rule>
+}

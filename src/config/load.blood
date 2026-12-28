@@ -1,26 +1,5 @@
 namespace etl
 
-@derive(std.Json)
-pub struct Column {
-    pub field: str
-    pub alias: str
-    pub trim: bool
-    pub required: bool
-}
-
-@derive(std.Json)
-pub struct Plan {
-    pub version: u64
-    pub input: str
-    pub directory: str
-    pub format: str
-    pub output: str
-    pub columns: Vec<Column>
-}
-
-@derive(Copy)
-pub struct InvalidPlan {}
-
 const MAX_COLUMNS: u64 = 64
 const MAX_PLAN_BYTES: u64 = 16_384
 
