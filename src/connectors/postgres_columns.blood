@@ -1,15 +1,15 @@
 namespace etl
 
-fn load_postgres_columns(path: str, table: str) -> Transfer
+fn load_postgres_columns(input: PartInput, table: str) -> Transfer
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env }
     fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
     check_table(table)?
     database_settings()?
-    let transfer = scan_transfer(path, 0)?
-    let columns = scan_columns(path)?
+    let transfer = scan_transfer(input.path, input.after)?
+    let columns = scan_columns(input.path)?
     if columns.len() == 0 { return transfer }
 
-    run_client(connector_command("psql", column_load_arguments(path, table, columns), .Null))?
+    run_client(connector_command("psql", column_load_arguments(input.path, table, columns), .Null))?
     transfer
 }
 

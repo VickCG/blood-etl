@@ -6,6 +6,11 @@ pub struct Transfer {
     pub last_id: i64
 }
 
+pub struct PartInput {
+    pub path: str
+    pub after: i64
+}
+
 fn read_key(line: str) -> i64 fails { std.json.Bad, ConnectorFailure } {
     let document = std.json.Doc.parse(line)?
     if document.root().get("id") is .Some(node) && node.as_i64() is .Some(key) {

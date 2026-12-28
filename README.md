@@ -44,7 +44,7 @@ The last command prints `{"store":"ABC","price":1.25,"active":true}`. The second
 | Command | Action |
 | --- | --- |
 | `validate PLAN` | Check a plan without running it |
-| `run PLAN` | Run or resume a pipeline |
+| `run PLAN` | Run or resume a pipeline, or a [job that loads a table](docs/unified-pipeline.md) |
 | `inspect DIR` | Show the checkpoint of an output directory |
 | `run INPUT.jsonl DIR` | Run the [legacy fixed-schema runner](docs/legacy-runner.md) |
 | `sqlite-load FILE DB`, `sqlite-export DB DIR` | Transfer to and from SQLite |

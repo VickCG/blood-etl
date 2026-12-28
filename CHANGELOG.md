@@ -10,6 +10,7 @@ Notable changes to this project. There is no release yet.
 - Typed casts, filters, defaults and JSON or YAML plans.
 - SQLite, PostgreSQL and Parquet connectors, with incremental export by id.
 - `pg-load-columns` and `sqlite-load-columns` load JSONL into the columns of an existing table and refuse values the column would change.
+- Version 3 plans run from a CSV or JSONL file into a PostgreSQL or SQLite table with one `run` command and resume after an interruption.
 
 ### Changed
 

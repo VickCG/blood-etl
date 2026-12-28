@@ -5,20 +5,31 @@ const MAX_PLAN_BYTES: u64 = 16_384
 
 fn valid_format(format: str) -> bool { format == "csv" || format == "jsonl" }
 
-fn load_plan(path: str) -> Pipeline needs { std.sys.Fs } fails { InvalidPlan } {
+fn load_document(path: str) -> str needs { std.sys.Fs } fails { InvalidPlan } {
     try {
-        parse_plan(path)?
+        read_document(path)?
     } catch {
         _ => { fail InvalidPlan {} }
     }
 }
 
-fn parse_plan(path: str)
-    -> Pipeline needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, InvalidPlan } {
+fn read_document(path: str)
+    -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, InvalidPlan } {
     if std.sys.Fs.stat(path)?.len > MAX_PLAN_BYTES { fail InvalidPlan {} }
     let content = std.sys.Fs.read_text(path)?
     let is_yaml = std.text.ends_with(path, ".yaml") || std.text.ends_with(path, ".yml")
-    let raw = if is_yaml { yaml_plan(content)? } else { content }
+    if is_yaml { yaml_plan(content)? } else { content }
+}
+
+fn parse_plan(raw: str) -> Pipeline fails { InvalidPlan } {
+    try {
+        build_plan(raw)?
+    } catch {
+        _ => { fail InvalidPlan {} }
+    }
+}
+
+fn build_plan(raw: str) -> Pipeline fails { std.json.Bad, InvalidPlan } {
     let document = std.json.Doc.parse(raw)?
     if document.root().get("plan") is .Some(nested) {
         return parse_typed_plan(raw, document.root(), nested)?

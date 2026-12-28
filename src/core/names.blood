@@ -1,0 +1,36 @@
+namespace etl
+
+const UNDERSCORE_BYTE: u8 = 95
+const DOT_BYTE: u8 = 46
+const DASH_BYTE: u8 = 45
+const SLASH_BYTE: u8 = 47
+const MAX_IDENTIFIER_BYTES: u64 = 63
+
+fn is_identifier(name: str) -> bool {
+    if name == "" || std.text.len(name) > MAX_IDENTIFIER_BYTES { return false }
+    for index in 0..std.text.len(name) {
+        let byte = std.text.byte(name, index)
+        if std.text.is_ascii_lower(byte) || byte == UNDERSCORE_BYTE { continue }
+        if index == 0 || !std.text.is_ascii_digit(byte) { return false }
+    }
+    true
+}
+
+fn is_safe_path(path: str) -> bool {
+    if path == "" || std.text.starts_with(path, "-") { return false }
+    for index in 0..std.text.len(path) {
+        let byte = std.text.byte(path, index)
+        if std.text.is_ascii_alnum(byte) { continue }
+        if byte == UNDERSCORE_BYTE || byte == DOT_BYTE { continue }
+        if byte != DASH_BYTE && byte != SLASH_BYTE { return false }
+    }
+    true
+}
+
+test "client paths cannot introduce SQL or client commands" {
+    assert is_safe_path("./input/data-1.jsonl")
+    assert !is_safe_path("-init")
+    assert !is_safe_path("data'file")
+    assert !is_safe_path("data\nfile")
+    assert !is_safe_path("data*.jsonl")
+}

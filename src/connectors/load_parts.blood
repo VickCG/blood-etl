@@ -1,0 +1,28 @@
+namespace etl
+
+fn load_parts(job: Job, mut state: LoadState, parts: u64)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
+    if state.parts > parts { fail ConnectorFailure {} }
+    while state.parts < parts {
+        load_part(job, mut state)?
+        save_load_state(job.state, state)?
+    }
+}
+
+fn load_part(job: Job, mut state: LoadState)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
+    let input = PartInput {
+        path: "${job.pipeline.plan.directory}/part-${state.parts}.jsonl", after: state.last_id
+    }
+    let transfer = if job.target.kind == "sqlite" {
+        load_sqlite_columns(input, job.target.path, job.target.table)?
+    } else {
+        load_postgres_columns(input, job.target.table)?
+    }
+    state.parts += 1
+    state.last_id = transfer.last_id
+    state.rows += transfer.rows
+    state.seal = load_state_seal(state)
+}

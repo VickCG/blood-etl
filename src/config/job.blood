@@ -1,0 +1,188 @@
+namespace etl
+
+const JOB_VERSION: u64 = 3
+const COMPILED_PLAN_VERSION: u64 = 2
+const KEY_COLUMN: str = "id"
+
+struct SourceSpec {
+    pub format: str
+    pub path: str
+    pub header: bool
+}
+
+struct ColumnSet {
+    pub columns: Vec<Column>
+    pub rules: Vec<Rule>
+    pub blank_nulls: Vec<bool>
+}
+
+fn is_job(raw: str) -> bool fails { InvalidPlan } {
+    try {
+        let document = std.json.Doc.parse(raw)?
+        document.root().get("source") is .Some(_)
+    } catch {
+        std.json.Bad => { fail InvalidPlan {} }
+    }
+}
+
+fn parse_job(raw: str) -> Job fails { InvalidPlan } {
+    try {
+        build_job(raw)?
+    } catch {
+        _ => { fail InvalidPlan {} }
+    }
+}
+
+fn build_job(raw: str) -> Job fails { std.json.Bad, InvalidPlan } {
+    let document = std.json.Doc.parse(raw)?
+    let root = document.root()
+    check_keys(root, ["version", "source", "target", "state", "columns"])?
+    if require_member(root, "version")?.as_u64() != .Some(JOB_VERSION) { fail InvalidPlan {} }
+
+    let state = require_text(root, "state")?
+    if !is_safe_path(state) { fail InvalidPlan {} }
+    let source = parse_source(require_member(root, "source")?)?
+    let target = parse_target(require_member(root, "target")?)?
+    let set = parse_columns(require_member(root, "columns")?)?
+
+    let plan = Plan {
+        version: COMPILED_PLAN_VERSION, input: source.path.clone(), directory: "$state/staged",
+        format: source.format.clone(), output: "jsonl", columns: set.columns.clone()
+    }
+    let pipeline = Pipeline { plan: plan, header: source.header, rules: set.rules.clone() }
+    validate_rules(pipeline)?
+    Job { pipeline: pipeline, target: target, state: state, blank_nulls: set.blank_nulls.clone() }
+}
+
+fn parse_source(node: std.json.DocNode) -> SourceSpec fails { InvalidPlan } {
+    check_keys(node, ["format", "path", "header"])?
+    let format = require_text(node, "format")?
+    if !valid_format(format) { fail InvalidPlan {} }
+    SourceSpec { format: format, path: require_text(node, "path")?, header: read_flag(node, "header")? }
+}
+
+fn parse_target(node: std.json.DocNode) -> Target fails { InvalidPlan } {
+    check_keys(node, ["type", "path", "table"])?
+    let kind = require_text(node, "type")?
+    let table = require_text(node, "table")?
+    if !is_identifier(table) { fail InvalidPlan {} }
+
+    if kind == "postgres" && node.get("path") is .None {
+        return Target { kind: kind, path: "", table: table }
+    }
+    if kind != "sqlite" { fail InvalidPlan {} }
+    let path = require_text(node, "path")?
+    if !is_safe_path(path) { fail InvalidPlan {} }
+    Target { kind: kind, path: path, table: table }
+}
+
+fn parse_columns(node: std.json.DocNode) -> ColumnSet fails { InvalidPlan } {
+    if !node.is_object() || node.len() == 0 || node.len() > MAX_COLUMNS { fail InvalidPlan {} }
+    let set = ColumnSet { columns: [], rules: [], blank_nulls: [] }
+    let fields = node.fields()
+
+    while fields.next(node) is .Some(field) {
+        add_column(field.key_str(), field.value, mut set)?
+    }
+    check_column_names(set.columns)?
+    set
+}
+
+fn add_column(name: str, options: std.json.DocNode, mut set: ColumnSet) fails { InvalidPlan } {
+    if !is_identifier(name) { fail InvalidPlan {} }
+    check_keys(options, [
+        "from", "type", "trim", "required", "empty_as_null", "casing", "default", "equals"
+    ])?
+    let is_key = name == KEY_COLUMN
+    let kind = read_text_or(options, "type", "string")?
+    if is_key && kind != "integer" { fail InvalidPlan {} }
+
+    set.columns.push(Column {
+        field: read_text_or(options, "from", name)?, alias: name.clone(),
+        trim: read_flag(options, "trim")?, required: read_flag(options, "required")? || is_key
+    })
+    set.rules.push(Rule {
+        kind: kind, casing: read_text_or(options, "casing", "keep")?,
+        fallback: read_text_option(options, "default")?,
+        equals: read_text_option(options, "equals")?
+    })
+    set.blank_nulls.push(read_flag(options, "empty_as_null")?)
+}
+
+fn check_column_names(columns: Vec<Column>) fails { InvalidPlan } {
+    let sources: Map<str, bool> = std.Map.new()
+    let targets: Map<str, bool> = std.Map.new()
+
+    for index in 0..columns.len() {
+        let column = columns[index].clone()
+        if column.field == "" { fail InvalidPlan {} }
+        if sources.contains_str(column.field) || targets.contains_str(column.alias) {
+            fail InvalidPlan {}
+        }
+        sources.put(column.field.clone(), true)
+        targets.put(column.alias.clone(), true)
+    }
+    if !targets.contains_str(KEY_COLUMN) { fail InvalidPlan {} }
+}
+
+fn check_keys(node: std.json.DocNode, allowed: Vec<str>) fails { InvalidPlan } {
+    if !node.is_object() { fail InvalidPlan {} }
+    let unused = index_keys(allowed)
+    let fields = node.fields()
+
+    while fields.next(node) is .Some(field) {
+        let name = field.key_str()
+        if unused.get_cloned_str(name) != .Some(true) { fail InvalidPlan {} }
+        unused.put(name.clone(), false)
+    }
+}
+
+fn index_keys(names: Vec<str>) -> Map<str, bool> {
+    let keys: Map<str, bool> = std.Map.new()
+    for index in 0..names.len() { keys.put(names[index].clone(), true) }
+    keys
+}
+
+fn require_member(node: std.json.DocNode, key: str)
+    -> std.json.DocNode from { node } fails { InvalidPlan } {
+    if node.get(key) is .Some(member) { return member }
+    fail InvalidPlan {}
+}
+
+fn read_text_option(node: std.json.DocNode, key: str) -> Option<str> fails { InvalidPlan } {
+    if node.get(key) is .Some(member) {
+        if member.as_str() is .Some(text) { return .Some(text.clone()) }
+        fail InvalidPlan {}
+    }
+    .None
+}
+
+fn read_text_or(node: std.json.DocNode, key: str, missing: str) -> str fails { InvalidPlan } {
+    if read_text_option(node, key)? is .Some(text) { return text.clone() }
+    missing.clone()
+}
+
+fn require_text(node: std.json.DocNode, key: str) -> str fails { InvalidPlan } {
+    let text = read_text_or(node, key, "")?
+    if text == "" { fail InvalidPlan {} }
+    text
+}
+
+fn read_flag(node: std.json.DocNode, key: str) -> bool fails { InvalidPlan } {
+    if node.get(key) is .Some(member) {
+        if member.as_bool() is .Some(flag) { return flag }
+        fail InvalidPlan {}
+    }
+    false
+}
+
+test "a job needs an integer id and safe names" {
+    let source = r#""version":3,"source":{"format":"csv","path":"a.csv"},"state":"out""#
+    let target = r#""target":{"type":"postgres","table":"stores"}"#
+    let good: Option<Job> = try parse_job("{$source,$target,\"columns\":{\"id\":{\"type\":\"integer\"}}}")
+    let no_key: Option<Job> = try parse_job("{$source,$target,\"columns\":{\"name\":{}}}")
+    let unsafe_name: Option<Job> = try parse_job("{$source,$target,\"columns\":{\"A;b\":{}}}")
+    assert good is .Some(_)
+    assert no_key is .None
+    assert unsafe_name is .None
+}

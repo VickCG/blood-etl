@@ -1,0 +1,16 @@
+namespace etl
+
+@derive(std.Json)
+pub struct Target {
+    pub kind: str
+    pub path: str
+    pub table: str
+}
+
+@derive(std.Json)
+pub struct Job {
+    pub pipeline: Pipeline
+    pub target: Target
+    pub state: str
+    pub blank_nulls: Vec<bool>
+}

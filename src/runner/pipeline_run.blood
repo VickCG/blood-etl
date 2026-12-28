@@ -20,7 +20,7 @@ fn read_order(input: std.os.Fd, mut cursor: Cursor, pipeline: Pipeline)
     order
 }
 
-fn prepare_run(input: std.os.Fd, pipeline: Pipeline)
+fn prepare_run(input: std.os.Fd, pipeline: Pipeline, blank_nulls: Vec<bool>)
     -> PipelineRun needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
     let metadata = std.sys.Fs.stat_fd(input)?
     if !(metadata.kind is .File) { fail Conflict {} }
@@ -34,12 +34,14 @@ fn prepare_run(input: std.os.Fd, pipeline: Pipeline)
     }
 
     PipelineRun {
-        projection: Projection { pipeline: pipeline.clone(), order: order },
+        projection: Projection {
+            pipeline: pipeline.clone(), order: order, blank_nulls: blank_nulls.clone()
+        },
         progress: progress, cursor: cursor, input_bytes: metadata.len
     }
 }
 
-fn run_pipeline(pipeline: Pipeline)
+fn run_pipeline(pipeline: Pipeline, blank_nulls: Vec<bool>)
     -> Progress needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
     let directory = pipeline.plan.directory.clone()
     let lock = std.sys.Fs.open(directory, .Read)?
@@ -48,7 +50,7 @@ fn run_pipeline(pipeline: Pipeline)
 
     let input = std.sys.Fs.open(pipeline.plan.input, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move input)
-    let job = prepare_run(input, pipeline)?
+    let job = prepare_run(input, pipeline, blank_nulls)?
 
     while job.cursor.offset < job.input_bytes {
         let batch = read_batch(input, mut job)?

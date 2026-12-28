@@ -154,6 +154,29 @@ class SqliteColumnLoadCase(SqliteLoadCase):
                 str(self.out / "target.db"), "etl_rows"]
 
 
+class SqliteJobCase(SqliteLoadCase):
+    name = "sqlite-job"
+    column = "name"
+
+    def prepare(self):
+        source = self.inputs / "job.jsonl"
+        source.write_text("".join(row_text(number, "b") for number in range(1, ROWS + 1)))
+        job = dict(version=3, source=dict(format="jsonl", path=str(source)),
+                   target=dict(type="sqlite", path=str(self.out / "target.db"), table="etl_rows"),
+                   state=str(self.out / "state"),
+                   columns=dict(id=dict(type="integer"), name=dict()))
+        (self.inputs / "job.json").write_text(json.dumps(job))
+
+    def arguments(self):
+        return ["run", str(self.inputs / "job.json")]
+
+    def check_after_failure(self, expected):
+        current = dict(self.published())
+        before, after = dict(self.before), dict(expected)
+        assert set(current) <= set(after), "unexpected row"
+        assert all(value in (before.get(key), after[key]) for key, value in current.items())
+
+
 class ParquetCase(Case):
     name = "parquet"
 
@@ -179,4 +202,4 @@ class ParquetCase(Case):
 
 
 CASES = [LegacyCase, PipelineCase, SqliteExportCase, SqliteLoadCase, SqliteColumnLoadCase,
-         ParquetCase]
+         SqliteJobCase, ParquetCase]

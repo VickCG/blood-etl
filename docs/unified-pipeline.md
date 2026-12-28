@@ -1,0 +1,76 @@
+# Unified pipeline: one file from source to table
+
+Experimental. Covers [roadmap](../ROADMAP.md) next addition 2 for file sources.
+
+One command reads a CSV or JSONL file, applies casts and filters and loads the result into the columns of a PostgreSQL or SQLite table. An interrupted run resumes when the same command runs again.
+
+## Plan shape
+
+```yaml
+version: 3
+source: {format: csv, path: stores.csv, header: true}
+target: {type: postgres, table: stores}
+state: out/stores
+columns:
+  id: {type: integer, required: true}
+  name: {from: store_name, trim: true}
+  visits: {type: integer, empty_as_null: true}
+```
+
+Each key under `columns` is a target column. Every option has a default.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| from | the column name | Source field or header name |
+| type | string | string, integer, float or boolean |
+| trim | false | Trim before other checks |
+| required | false | Reject null and empty values |
+| empty_as_null | false | Write an empty string as null |
+| casing | keep | keep, upper or lower |
+| default | none | Value for a missing JSONL field |
+| equals | none | Keep only matching rows |
+
+`columns` must include `id` with type integer, and `id` is always required. The table rules of the [column load](connectors.md#table-columns) apply. Without a header, CSV fields follow the order of `columns`. The parent of `state` must exist. `state` and the SQLite path follow the connector path rules.
+
+A SQLite target is `{type: sqlite, path: stores.db, table: stores}`. PostgreSQL connection settings stay in `PGHOST`, `PGPORT`, `PGDATABASE` and `PGUSER`. No credentials go in the plan.
+
+`empty_as_null` is new behaviour. CSV cells are strings, so without it a nullable number column has no way to receive null and an empty cell is rejected. It is off by default to keep empty and null distinct.
+
+## How a run works
+
+1. Compile the file into the existing typed pipeline and run it into `state`, with the current manifest, parts and reject files.
+2. Load the parts in order, one transaction per part, using the column load.
+3. After each commit, write `load.json` in `state`: target identity, parts loaded, last id and a seal.
+
+Transformed parts, their manifest and rejects are in `state/staged`. A crash between a commit and the write of `load.json` loads that part again. The upsert leaves unchanged rows alone, so the replay changes nothing. A different plan, source file or target is refused. Running a finished job again changes nothing. To load again, use a new state directory.
+
+`run PLAN` and `validate PLAN` recognise the new shape by its `source` key. Version 1 and 2 plans behave as before. Success prints one JSON line with `rows`, `rejected`, `filtered`, `loaded` and `complete`. Exit codes do not change. `validate` checks the file only, not the source or the table.
+
+## Decisions
+
+| Question | Choice | Not chosen |
+| --- | --- | --- |
+| Commit size | One transaction per part. Restart continues from the last loaded part and no transaction outlives the client timeout | One transaction for the whole file is all or nothing, but a large load can pass the 300 second limit and a restart begins again |
+| Staging | Keep transformed parts on disk, then load | Streaming straight to the database needs a second recovery mechanism and a connection held open by the runner |
+| Duplicate keys | `id` must increase strictly across the whole source, checked before each part loads | Accepting any order lets a repeated id in a later part silently overwrite an earlier row, or needs unbounded memory to detect |
+| Key column | `id` only, as in the column load | Configurable keys change the column load, the order check and the state format together |
+| Plan version | A new flat shape with `version: 3` | Adding a target to the nested version 2 shape keeps the parallel `columns` and `rules` lists |
+
+## Consequences
+
+- The target shows part of the file while a run is in progress or after it fails. Readers that need all or nothing must load into a separate table and swap it themselves.
+- Rejected and filtered rows are not loaded. Rows loaded before a later failure stay.
+- A source whose ids are not sorted fails. Sort it first.
+- `state` needs disk for the whole transformed output.
+- One client start per part. A part is about 1 MiB of output, so this needs measuring on large inputs.
+- With a CSV header, the source must still contain exactly the listed fields.
+
+## Not included
+
+Database sources, named connections, several streams in one file, incremental reads by `updated_at`, full refresh and schema discovery. A later `streams` key can hold several `source`, `target` and `columns` groups without changing the single-stream shape.
+
+Exact decimals are also open. `float` can round before the database sees the value, so money columns need a `decimal` type that passes digits through unchanged. Decide this before the first release of version 3 plans.
+
+## Tests
+
+`python3 tests/unified_sqlite_test.py ./blood-etl` needs strace. It kills the run at each rename and sync call, resumes it and compares the table with the expected rows. `python3 tests/unified_postgres_test.py ./blood-etl` needs the PostgreSQL server tools and covers a failure in a later part and a replay.

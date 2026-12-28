@@ -1,0 +1,63 @@
+namespace etl
+
+const STATE_DIRECTORY_MODE: u32 = 448
+
+@derive(std.Json)
+pub struct JobSummary {
+    pub rows: u64
+    pub rejected: u64
+    pub filtered: u64
+    pub loaded: u64
+    pub complete: bool
+}
+
+fn run_job_command(command: str, job: Job) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    try {
+        if command == "validate" {
+            print_result(r#"{"valid":true}"#)?
+            return 0
+        }
+        let summary = execute_job(job)?
+        print_result(std.json.encode(summary))?
+        if summary.rejected > 0 { EXIT_REJECTS } else { 0 }
+    } catch {
+        InvalidConnector => {
+            std.sys.Stdio.eprintln("E_CONNECTOR_CONFIG: check paths, table and source settings")
+            EXIT_USAGE
+        }
+        ConnectorFailure => {
+            std.sys.Stdio.eprintln("E_CONNECTOR: check client, permissions, schema and state")
+            EXIT_FAILURE
+        }
+        _ => {
+            std.sys.Stdio.eprintln("E_PIPELINE: check config, source, lock and checkpoint")
+            EXIT_FAILURE
+        }
+    }
+}
+
+fn execute_job(job: Job) -> JobSummary
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env }
+    fails { Conflict, std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
+    ensure_directory(job.state)?
+    let lock = std.sys.Fs.open(job.state, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+
+    let initial = new_load_state(job, target_identity(job.target)?)
+    let state = restore_load_state(job.state, initial)?
+    ensure_directory(job.pipeline.plan.directory)?
+    let progress = run_pipeline(job.pipeline, job.blank_nulls)?
+    load_parts(job, mut state, progress.parts)?
+
+    JobSummary {
+        rows: progress.rows, rejected: progress.rejected, filtered: progress.filtered,
+        loaded: state.rows, complete: true
+    }
+}
+
+fn ensure_directory(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? { return }
+    std.sys.Fs.create_dir_mode(path, STATE_DIRECTORY_MODE)?
+}

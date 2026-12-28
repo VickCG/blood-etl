@@ -49,10 +49,12 @@ fn dispatch_connector(arguments: Vec<str>) -> str
         return export_rows(command, first, second)?
     }
     if command == "pg-load-columns" {
-        return std.json.encode(load_postgres_columns(first, second)?)
+        let input = PartInput { path: first, after: 0 }
+        return std.json.encode(load_postgres_columns(input, second)?)
     }
     if command == "sqlite-load-columns" {
-        return std.json.encode(load_sqlite_columns(first, second, arguments[3])?)
+        let input = PartInput { path: first, after: 0 }
+        return std.json.encode(load_sqlite_columns(input, second, arguments[3])?)
     }
     let transfer = scan_transfer(first, 0)?
     if command == "pg-load" {

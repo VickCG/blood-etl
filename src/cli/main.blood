@@ -11,7 +11,8 @@ fn print_result(result: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     writer.finish()?
 }
 
-fn run_command(command: str, path: str) -> u8 needs { std.sys.Stdio, std.sys.Fs }
+fn run_command(command: str, path: str) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env }
     fails { InvalidPlan, Conflict, std.Malformed, std.sys.IoError, std.json.Bad } {
     if command == "inspect" {
         print_result(std.json.encode(read_progress("$path/manifest.json")?))?
@@ -19,18 +20,21 @@ fn run_command(command: str, path: str) -> u8 needs { std.sys.Stdio, std.sys.Fs 
     }
     if command != "validate" && command != "run" { return EXIT_USAGE }
 
-    let pipeline = load_plan(path)?
+    let document = load_document(path)?
+    if is_job(document)? { return run_job_command(command, parse_job(document)?) }
+    let pipeline = parse_plan(document)?
     if command == "validate" {
         print_result(r#"{"valid":true}"#)?
         return 0
     }
 
-    let progress = run_pipeline(pipeline)?
+    let progress = run_pipeline(pipeline, [])?
     print_result(std.json.encode(progress))?
     if progress.rejected > 0 { EXIT_REJECTS } else { 0 }
 }
 
-fn configured_command(command: str, path: str) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+fn configured_command(command: str, path: str) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
     try {
         run_command(command, path)?
     } catch {

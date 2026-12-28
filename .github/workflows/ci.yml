@@ -36,3 +36,4 @@ jobs:
       - run: python3 tests/pending_export_test.py ./blood-etl
       - run: python3 tests/first_checkpoint_test.py ./blood-etl
       - run: python3 tests/sqlite_columns_test.py ./blood-etl
+      - run: python3 tests/unified_sqlite_test.py ./blood-etl

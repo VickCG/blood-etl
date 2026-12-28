@@ -42,6 +42,21 @@ fn read_scalar(node: std.json.DocNode) -> Cell {
 }
 
 fn read_cell(record: InputRecord, projection: Projection, index: u64) -> Cell {
+    let cell = read_source_cell(record, projection, index)
+    if index >= projection.blank_nulls.len() || !projection.blank_nulls[index] { return cell }
+    if is_blank(cell, projection.pipeline.plan.columns[index]) { return .Null }
+    cell
+}
+
+fn is_blank(cell: Cell, column: Column) -> bool {
+    if cell is .Text(raw) {
+        if column.trim { return std.text.trim(raw) == "" }
+        return raw == ""
+    }
+    false
+}
+
+fn read_source_cell(record: InputRecord, projection: Projection, index: u64) -> Cell {
     if projection.pipeline.plan.format == "csv" {
         return .Text(record.fields[projection.order[index]].clone())
     }
