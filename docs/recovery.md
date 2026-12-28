@@ -42,9 +42,43 @@ The combined attempt time includes work redone after each kill and strace overhe
 
 The first run of this experiment, on commit d90b471, found that a run killed before its first manifest was renamed into place could not resume. The temporary file made the directory look used, so every later run exited 1. The legacy runner, configured pipelines and connector export shared the rule. All three now treat a directory holding only temporary files of their own state file as new. [first_checkpoint_test.py](../tests/first_checkpoint_test.py) failed for all three before the change and passes after it.
 
+## Disk full
+
+[disk_full_test.py](../tests/disk_full_test.py) runs legacy, pipeline, sqlite-export, sqlite-load, parquet and pg-export out of space, then gives the space back. A trial passes when committed output stays intact, success is never reported with wrong output and the same command then produces the reference result.
+
+It needs strace, passwordless sudo for a loop mount, mkfs.ext4, DuckDB and PyArrow. pg-export is skipped without PostgreSQL server tools. From the repository root:
+
+```sh
+python3 tests/disk_full_test.py /path/to/blood-etl --report report.json
+```
+
+- Injected: strace returns ENOSPC from one openat, write, pwrite64, fsync, fdatasync or renameat at a time. Every call up to the hundredth, then every tenth.
+- Real: a 64 MiB ext4 volume with 0 KiB to 16 MiB left free.
+
+Result on 2026-12-28, commit 83a02b4 with the pg-export fix below, on the same VM, [raw report](../experiments/recovery/disk-full.json). No trial was broken.
+
+| Command | Injected trials | Full-volume trials | Broken |
+| --- | --- | --- | --- |
+| legacy | 77 | 16 | 0 |
+| pipeline | 78 | 16 | 0 |
+| sqlite-export | 77 | 16 | 0 |
+| sqlite-load | 31 | 16 | 0 |
+| parquet | 36 | 16 | 0 |
+| pg-export | 259 | 16 | 0 |
+
+A failed Parquet conversion leaves its temporary file. Retrying does not need it removed, but it uses space.
+
+### Fixed: pg-export lost rows
+
+The first run of this test, on commit c9a8c22, broke 7 pg-export trials. psql exits 0 after a write to its output fails. It stops fetching at the end of the current 64-row batch, so the pending file could have a gap followed by more rows. The export checked only that ids increased, published the file and moved the watermark past the gap. In a reproduction with 3,000 rows and one failed write, the run reported success with 123 rows and the following run brought the total to 2,995.
+
+The export now asks PostgreSQL, in the same snapshot, for the row count and byte length of the delta and publishes nothing unless the received file matches both. [connector_test.py](../tests/connector_test.py) drops a row, and separately two bytes inside a row, from the output of a psql that still exits 0. It failed before the change and passes after it.
+
+A directory exported by an earlier build during a full or failing disk may already miss rows. Export it again into a new directory.
+
 ## Not covered
 
-- Power loss, full disks and network filesystems. A process kill does not show that data survives a power cut.
+- Power loss and network filesystems. A process kill does not show that data survives a power cut.
 - CSV input, including kills around quoted multi-line records.
 - Interruptions of the legacy two-path runner and of connector exports after their first checkpoint.
 - More than one seed, or memory including filesystem cache.

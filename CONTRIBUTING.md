@@ -33,6 +33,7 @@ python3 tests/first_checkpoint_test.py ./blood-etl
 | --- | --- |
 | first_checkpoint_test.py | strace |
 | connector_test.py | PostgreSQL server tools, psql, DuckDB and PyArrow |
+| disk_full_test.py | strace, passwordless sudo, mkfs.ext4, DuckDB and PyArrow. See [recovery](docs/recovery.md) |
 | recovery_test.py | strace, GNU time, systemd user scopes. See [recovery](docs/recovery.md) |
 
 For documentation changes run `python3 scripts/check_docs.py` and `git diff --check`. Keep project documentation in English.
