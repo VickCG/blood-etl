@@ -1,0 +1,143 @@
+namespace etl
+
+@derive(std.Json)
+pub struct Rule {
+    pub kind: str
+    pub casing: str
+    pub fallback: Option<str>
+    pub equals: Option<str>
+}
+
+@derive(std.Json)
+pub struct Pipeline {
+    pub plan: Plan
+    pub header: bool
+    pub rules: Vec<Rule>
+}
+
+@derive(std.Json)
+pub struct Rejection {
+    pub row: u64
+    pub code: str
+    pub column: u64
+}
+
+pub enum Outcome {
+    Emit(str)
+    Skip
+    Reject(Rejection)
+}
+
+// Return one encoded JSON scalar. Never round an integer through a float.
+fn cast_value(raw: str, rule: Rule) -> Option<str> {
+    if rule.kind == "string" {
+        if rule.casing == "upper" { return .Some(std.json.encode(std.text.upper(raw))) }
+        if rule.casing == "lower" { return .Some(std.json.encode(std.text.lower(raw))) }
+        return .Some(std.json.encode(raw))
+    }
+    if rule.kind == "boolean" {
+        if raw == "true" || raw == "false" { return .Some(raw.clone()) }
+        return .None
+    }
+    if std.text.trim(raw) != raw { return .None }
+    try {
+        let doc = std.json.Doc.parse(raw)?
+        let n = doc.root()
+        if !n.is_number() { return .None }
+        if rule.kind == "integer" {
+            if n.as_i64() is .Some(v) { return .Some(std.json.encode(v)) }
+        } else if rule.kind == "float" {
+            if n.as_f64() is .Some(v) {
+                let encoded = std.json.encode(v)
+                if encoded != "null" { return .Some(encoded) }
+            }
+        }
+        .None
+    } catch { _ => .None }
+}
+
+fn validate_rules(pipe: Pipeline) fails { InvalidPlan } {
+    if pipe.plan.output != "jsonl" || (pipe.header && pipe.plan.format != "csv") { fail InvalidPlan {} }
+    if pipe.rules.len() != pipe.plan.columns.len() { fail InvalidPlan {} }
+    for i in 0..pipe.rules.len() {
+        let r = pipe.rules[i].clone()
+        if r.kind != "string" && r.kind != "integer" && r.kind != "float" && r.kind != "boolean" { fail InvalidPlan {} }
+        if r.casing != "keep" && (r.kind != "string" || (r.casing != "upper" && r.casing != "lower")) { fail InvalidPlan {} }
+        if r.fallback is .Some(v) {
+            if cast_value(v, r.clone()) is .None { fail InvalidPlan {} }
+        }
+        if r.equals is .Some(v) {
+            if cast_value(v, r.clone()) is .None { fail InvalidPlan {} }
+        }
+    }
+}
+
+fn rejected(row: u64, code: str, column: u64) -> Outcome {
+    .Reject(Rejection { row: row, code: code.clone(), column: column })
+}
+
+fn typed_record(line: str, pipe: Pipeline, order: Vec<u64>, row: u64) -> Outcome {
+    let fields: Vec<str> = []
+    let doc = std.json.Doc.new()
+    let csv = pipe.plan.format == "csv"
+    if csv {
+        if csv_fields(line, order.len()) is .Some(v) { fields = v }
+        else { return rejected(row, "E_CSV", 0) }
+    } else {
+        try {
+            doc = std.json.Doc.parse(line)?
+        } catch { _ => { return rejected(row, "E_JSON", 0) } }
+        if !doc.root().is_object() { return rejected(row, "E_OBJECT", 0) }
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_byte(123)
+    let skip = false
+    for i in 0..pipe.rules.len() {
+        let col = pipe.plan.columns[i].clone()
+        let rule = pipe.rules[i].clone()
+        let raw = "".clone()
+        let null_value = false
+        if csv {
+            raw = fields[order[i]].clone()
+        } else if doc.root().get(col.field) is .Some(node) {
+            if node.is_null() { null_value = true }
+            else if node.as_str() is .Some(s) { raw = s.clone() }
+            else if node.is_number() || node.is_bool() {
+                let token = std.bytes.Bytes.new()
+                token.push_bytes(node.raw_bytes())
+                raw = token.into_str_lossy()
+            } else { return rejected(row, "E_TYPE", i + 1) }
+        } else if rule.fallback is .Some(v) { raw = v.clone() }
+        else { return rejected(row, "E_MISSING", i + 1) }
+        if col.trim { raw = std.text.trim(raw).clone() }
+        if col.required && (null_value || raw == "") { return rejected(row, "E_REQUIRED", i + 1) }
+        let value = "null"
+        if !null_value {
+            if cast_value(raw, rule.clone()) is .Some(v) { value = v }
+            else { return rejected(row, "E_CAST", i + 1) }
+        }
+        if rule.equals is .Some(expected) {
+            if cast_value(expected, rule.clone()) != .Some(value.clone()) { skip = true }
+        }
+        if i > 0 { out.push_byte(44) }
+        out.push_str(std.json.encode(col.alias))
+        out.push_byte(58)
+        out.push_str(value)
+    }
+    if skip { return .Skip }
+    out.push_byte(125)
+    .Emit(out.into_str_lossy())
+}
+
+test "integer casts reject invalid input without rounding" {
+    let rule = Rule { kind: "integer", casing: "keep", fallback: .None, equals: .None }
+    assert cast_value("9007199254740993", rule.clone()) == .Some("9007199254740993")
+    assert cast_value("9223372036854775808", rule.clone()) is .None
+    assert cast_value("1.5", rule) is .None
+}
+
+test "boolean casts do not accept numeric truthiness" {
+    let rule = Rule { kind: "boolean", casing: "keep", fallback: .None, equals: .None }
+    assert cast_value("false", rule.clone()) == .Some("false")
+    assert cast_value("0", rule) is .None
+}

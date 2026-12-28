@@ -38,6 +38,11 @@ def test(root):
     assert state["rows"] == 4 and state["rejected"] == 2, state
     assert state["offset"] == source.stat().st_size
     assert state == call("inspect") == call("run", 3)
+    # Pre-typed v2 manifests have no filtered count.
+    legacy = dict(state)
+    legacy.pop("filtered")
+    (out / "manifest.json").write_text(json.dumps(legacy))
+    assert call("run", 3) == state
     part = out / "part-0.jsonl"
     assert [json.loads(s) for s in part.read_text().splitlines()] == [
         {"label": 'Hà,\n"Nội"', "key": "01"}, {"label": "hello", "key": ""}]

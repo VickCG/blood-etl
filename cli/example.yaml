@@ -1,0 +1,15 @@
+plan:
+  version: 2
+  input: stores.csv
+  directory: out
+  format: csv
+  output: jsonl
+  columns:
+    - {field: name, alias: store, trim: true, required: true}
+    - {field: price, alias: price, trim: true, required: true}
+    - {field: active, alias: active, trim: true, required: true}
+header: true
+rules:
+  - {kind: string, casing: upper, fallback: null, equals: null}
+  - {kind: float, casing: keep, fallback: null, equals: null}
+  - {kind: boolean, casing: keep, fallback: null, equals: "true"}
