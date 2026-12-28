@@ -81,4 +81,4 @@ The [roadmap](ROADMAP.md) lists what comes next, the [engineering guide](docs/en
 
 ## License
 
-[MIT](LICENSE)
+[Apache License 2.0](LICENSE). Copyright notice: [NOTICE](NOTICE).

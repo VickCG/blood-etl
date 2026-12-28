@@ -1,6 +1,6 @@
 # Contributing to blood-etl
 
-Contributions are covered by the [MIT license](LICENSE). Open pull requests against the `dev` branch.
+Contributions are covered by the [Apache License 2.0](LICENSE). Open pull requests against the `dev` branch.
 
 ## Set up
 

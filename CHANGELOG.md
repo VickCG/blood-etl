@@ -12,6 +12,7 @@ Notable changes to this project. There is no release yet.
 
 ### Changed
 
+- The license is Apache 2.0 instead of MIT.
 - The repository is organized into `src`, `tests`, `docs`, `examples` and `benchmarks`. The Blood package is at the root, so build and test commands run from there.
 - Sources are grouped into layers with a checked dependency direction.
 
