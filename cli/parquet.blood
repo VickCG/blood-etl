@@ -1,0 +1,24 @@
+namespace etl
+
+fn write_parquet(source: str, directory: str) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure } {
+    let transfer = scan_transfer(source, 0)?
+    let lock = std.sys.Fs.open(directory, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+    let target = "$directory/rows.parquet"
+    if std.sys.Fs.exists(target)? { fail ConnectorFailure {} }
+
+    let temporary = "$directory/.pending-parquet-${std.sys.Process.pid()}"
+    let columns = "CAST(json_extract_string(json, '$$.id') AS BIGINT) AS id, CAST(json AS VARCHAR) AS payload"
+    let query = "SELECT $columns FROM read_ndjson_objects('$source')"
+    let copy = "COPY ($query) TO '$temporary' (FORMAT PARQUET, COMPRESSION ZSTD)"
+    let settings = "SET threads=1; SET memory_limit='128MB';"
+    let arguments: Vec<str> = ["-batch", "-bail", "-init", "/dev/null", ":memory:", "-c", "$settings $copy"]
+    run_client(connector_command("duckdb", arguments, .Null))?
+    sync_file(temporary)?
+    std.sys.Fs.rename(temporary, target)?
+    std.sys.Fs.sync(lock, .Stable)?
+    std.json.encode(transfer)
+}

@@ -1,0 +1,31 @@
+namespace etl
+
+fn sqlite_source(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, InvalidConnector } {
+    let metadata = std.sys.Fs.stat(path)?
+    if !(metadata.kind is .File) { fail InvalidConnector {} }
+    "sqlite:${metadata.dev}:${metadata.inode}"
+}
+
+fn sqlite_snapshot(database: str, after: i64, path: str) -> std.sys.Command {
+    let predicate = if after == 0 { "1" } else { "id > $after" }
+    let verified = "CASE WHEN json_extract(payload, '$$.id') IS id THEN json(payload) ELSE 'INVALID' END"
+    let query = "SELECT $verified FROM etl_rows WHERE $predicate ORDER BY id"
+    let arguments: Vec<str> = ["-batch", "-bail", "-init", "/dev/null", "-readonly", database.clone(), query]
+    connector_command("sqlite3", arguments, .File { path: path.clone() })
+}
+
+fn load_sqlite(path: str, database: str, rows: u64)
+    needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError, ConnectorFailure } {
+    let target = "CREATE TABLE IF NOT EXISTS etl_rows(id INTEGER PRIMARY KEY, payload TEXT NOT NULL)"
+    let stage = "CREATE TEMP TABLE stage(payload TEXT NOT NULL CHECK(json_valid(payload)))"
+    let count = "CREATE TEMP TABLE expected(total INTEGER CHECK(total=$rows))"
+    let upsert = "INSERT INTO etl_rows SELECT json_extract(payload, '$$.id'), payload FROM stage WHERE true"
+    let update = "ON CONFLICT(id) DO UPDATE SET payload=excluded.payload WHERE payload != excluded.payload"
+    let arguments: Vec<str> = [
+        "-batch", "-bail", "-init", "/dev/null", database.clone(),
+        "BEGIN IMMEDIATE", target, stage, count, ".mode ascii",
+        r#".separator "\001" "\n""#, ".import $path stage",
+        "INSERT INTO expected SELECT count(*) FROM stage", "$upsert $update", "COMMIT"
+    ]
+    run_client(connector_command("sqlite3", arguments, .Null))?
+}

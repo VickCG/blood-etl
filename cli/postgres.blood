@@ -1,0 +1,64 @@
+namespace etl
+
+const POSTGRES_NAME_BYTES: u64 = 63
+
+fn check_table(table: str) fails { InvalidConnector } {
+    if table == "" || std.text.len(table) > POSTGRES_NAME_BYTES { fail InvalidConnector {} }
+    for index in 0..std.text.len(table) {
+        let byte = std.text.byte(table, index)
+        if std.text.is_ascii_lower(byte) || byte == UNDERSCORE_BYTE { continue }
+        if index == 0 || !std.text.is_ascii_digit(byte) { fail InvalidConnector {} }
+    }
+}
+
+fn database_settings() -> Vec<str> needs { std.sys.Env } fails { InvalidConnector } {
+    let host = required_setting("PGHOST")?
+    let port = required_setting("PGPORT")?
+    let database = required_setting("PGDATABASE")?
+    let user = required_setting("PGUSER")?
+    [host, port, database, user]
+}
+
+fn postgres_source(table: str) -> str needs { std.sys.Env } fails { InvalidConnector } {
+    check_table(table)?
+    let identity = std.bytes.Bytes.new()
+    let settings = database_settings()?
+    settings.push(table.clone())
+    identity.push_str(std.json.encode(settings))
+    "pg:${std.hash.xxh64(identity.view_of(), 0)}"
+}
+
+fn required_setting(name: str) -> str needs { std.sys.Env } fails { InvalidConnector } {
+    if std.sys.Env.var(name) is .Some(value) && value != "" { return value }
+    fail InvalidConnector {}
+}
+
+fn postgres_snapshot(table: str, after: i64, path: str) -> std.sys.Command {
+    let snapshot = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
+    let predicate = if after == 0 { "TRUE" } else { "id > $after" }
+    let from_table = "FROM public.\"$table\" AS source"
+    let query = "SELECT row_to_json(source) $from_table WHERE $predicate ORDER BY id"
+    let arguments: Vec<str> = [
+        "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1",
+        "-v", "FETCH_COUNT=64", "-c", snapshot, "-c", query, "-c", "COMMIT"
+    ]
+    connector_command("psql", arguments, .File { path: path.clone() })
+}
+
+fn load_postgres(path: str, table: str)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env }
+    fails { std.sys.IoError, ConnectorFailure, InvalidConnector } {
+    check_table(table)?
+    database_settings()?
+    let stage = "CREATE TEMP TABLE stage (payload jsonb NOT NULL) ON COMMIT DROP"
+    let copy = "\\copy stage FROM '$path' WITH (FORMAT csv, DELIMITER E'\\x01', QUOTE E'\\x02')"
+    let target = "INSERT INTO public.\"$table\" AS destination (id, payload)"
+    let select_rows = "SELECT (payload->>'id')::bigint, payload FROM stage"
+    let update = "ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload"
+    let changed = "WHERE destination.payload IS DISTINCT FROM EXCLUDED.payload"
+    let arguments: Vec<str> = [
+        "-X", "-w", "-q", "-v", "ON_ERROR_STOP=1", "-1",
+        "-c", stage, "-c", copy, "-c", "$target $select_rows $update $changed"
+    ]
+    run_client(connector_command("psql", arguments, .Null))?
+}

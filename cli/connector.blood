@@ -1,0 +1,84 @@
+namespace etl
+
+const UNDERSCORE_BYTE: u8 = 95
+const DOT_BYTE: u8 = 46
+const DASH_BYTE: u8 = 45
+const SLASH_BYTE: u8 = 47
+const PSQL_CONNECTION_FAILURE: u8 = 2
+const CONNECTOR_TIMEOUT_NS: u64 = 300_000_000_000
+const MAX_CONNECTION_RETRIES: u64 = 3
+const INITIAL_BACKOFF_NS: i64 = 250_000_000
+
+@derive(Copy)
+pub struct ConnectorFailure {}
+
+@derive(Copy)
+pub struct InvalidConnector {}
+
+fn is_connector(command: str) -> bool {
+    if command == "pg-export" || command == "pg-load" { return true }
+    if command == "sqlite-export" || command == "sqlite-load" { return true }
+    command == "parquet"
+}
+
+fn is_safe_path(path: str) -> bool {
+    if path == "" || std.text.starts_with(path, "-") { return false }
+    for index in 0..std.text.len(path) {
+        let byte = std.text.byte(path, index)
+        if std.text.is_ascii_alnum(byte) { continue }
+        if byte == UNDERSCORE_BYTE || byte == DOT_BYTE { continue }
+        if byte != DASH_BYTE && byte != SLASH_BYTE { return false }
+    }
+    true
+}
+
+fn connector_command(program: str, arguments: Vec<str>, output: std.sys.Stream) -> std.sys.Command {
+    std.sys.Command {
+        program: program.clone(), args: arguments.clone(), cwd: ".",
+        stdout: output.clone(), stderr: .Null, timeout_ns: CONNECTOR_TIMEOUT_NS
+    }
+}
+
+fn run_client(command: std.sys.Command)
+    needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError, ConnectorFailure } {
+    let retries: u64 = 0
+    let delay_ns = INITIAL_BACKOFF_NS
+    loop {
+        let result = std.sys.Process.run_status(command)?
+        if result.timed_out { fail ConnectorFailure {} }
+        if result.status is .Code { code } && code == 0 { return }
+        if command.program != "psql" || retries >= MAX_CONNECTION_RETRIES { fail ConnectorFailure {} }
+        if result.status is .Code { code } && code == PSQL_CONNECTION_FAILURE {
+            std.sys.Clock.sleep(std.time.Duration { ns: delay_ns })
+            retries += 1
+            delay_ns *= 2
+        } else { fail ConnectorFailure {} }
+    }
+}
+
+fn run_connector(arguments: Vec<str>) -> u8
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    try {
+        if !is_safe_path(arguments[1]) || !is_safe_path(arguments[2]) { fail InvalidConnector {} }
+        let result = dispatch_connector(arguments[0], arguments[1], arguments[2])?
+        print_result(result)?
+        0
+    } catch {
+        InvalidConnector => {
+            std.sys.Stdio.eprintln("E_CONNECTOR_CONFIG: check paths, table and source settings")
+            EXIT_USAGE
+        }
+        _ => {
+            std.sys.Stdio.eprintln("E_CONNECTOR: check client, permissions, schema and state")
+            EXIT_FAILURE
+        }
+    }
+}
+
+test "client paths cannot introduce SQL or client commands" {
+    assert is_safe_path("./input/data-1.jsonl")
+    assert !is_safe_path("-init")
+    assert !is_safe_path("data'file")
+    assert !is_safe_path("data\nfile")
+    assert !is_safe_path("data*.jsonl")
+}

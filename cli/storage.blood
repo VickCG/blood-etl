@@ -1,0 +1,58 @@
+namespace etl
+
+@derive(std.Json, Copy)
+pub struct Transfer {
+    pub rows: u64
+    pub last_id: i64
+}
+
+fn read_key(line: str) -> i64 fails { std.json.Bad, ConnectorFailure } {
+    let document = std.json.Doc.parse(line)?
+    if document.root().get("id") is .Some(node) && node.as_i64() is .Some(key) {
+        if key > 0 { return key }
+    }
+    fail ConnectorFailure {}
+}
+
+fn scan_transfer(path: str, after: i64) -> Transfer needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure } {
+    if !(std.sys.Fs.stat(path)?.kind is .File) { fail ConnectorFailure {} }
+    let input = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    let reader = std.io.FdLineReader.new(move input, "transfer", std.io.Options.bounded(MAX_RECORD_BYTES))
+    defer reader.close_quiet()
+    let transfer = Transfer { rows: 0, last_id: after }
+
+    while reader.next_line()? is .Some(line) {
+        let key = read_key(line)?
+        if key <= transfer.last_id { fail ConnectorFailure {} }
+        transfer.last_id = key
+        transfer.rows += 1
+    }
+    transfer
+}
+
+fn sync_file(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.sync(file, .Stable)?
+}
+
+fn dispatch_connector(command: str, first: str, second: str) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
+    if command == "parquet" { return write_parquet(first, second)? }
+    if command == "pg-export" || command == "sqlite-export" {
+        return export_rows(command, first, second)?
+    }
+    let transfer = scan_transfer(first, 0)?
+    if command == "pg-load" {
+        load_postgres(first, second)?
+    } else {
+        load_sqlite(first, second, transfer.rows)?
+    }
+    std.json.encode(transfer)
+}
+
+test "transfer keys preserve exact positive signed integers" {
+    assert read_key(r#"{"id":9007199254740993}"#)? == 9007199254740993
+}
