@@ -1,4 +1,4 @@
-"""Linux integration checks. Run with python3 check.py ./blood-etl."""
+"""Linux integration checks. Run with python3 tests/legacy_test.py ./blood-etl."""
 import os
 import fcntl
 import json

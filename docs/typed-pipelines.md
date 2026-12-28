@@ -1,17 +1,16 @@
 # Typed pipelines (experimental)
 
-Run the following in cli on Linux with Blood 0.0.25. The executable reads JSON and YAML plans and runs without Python. The typed integration tests require Python 3.
+Run the following from the repository root on Linux with Blood 0.0.25. The executable reads JSON and YAML plans and runs without Python. The typed integration tests require Python 3.
 
 ```sh
 work=$(mktemp -d)
 blood pkg fetch
 blood test
 blood build --release -o "$work/blood-etl"
-python3 typed_test.py "$work/blood-etl"
-cp example.yaml "$work/plan.yaml"
+python3 tests/typed_test.py "$work/blood-etl"
+cp examples/typed-stores/plan.yaml examples/typed-stores/stores.csv "$work/"
 cd "$work"
 mkdir out
-printf 'active,price,name\ntrue,1.25, abc \nfalse,0,xyz\n' > stores.csv
 ./blood-etl validate plan.yaml
 ./blood-etl run plan.yaml
 ./blood-etl inspect out
@@ -22,7 +21,7 @@ The result is one row, `{"store":"ABC","price":1.25,"active":true}`. The second 
 
 ## Contract
 
-See [the complete example](example.yaml). A plan path ending in .yaml or .yml is read as YAML, any other path as JSON. The outer object contains plan, header and rules. Use version 2 inside plan. The six fields inside plan follow the [original contract](PIPELINES.md) with JSONL output only. Rules correspond to columns by index. Limit plans to 16 KiB. Paths resolve against the working directory.
+See [the complete example](../examples/typed-stores/plan.yaml). A plan path ending in .yaml or .yml is read as YAML, any other path as JSON. The outer object contains plan, header and rules. Use version 2 inside plan. The six fields inside plan follow the [original contract](pipelines.md) with JSONL output only. Rules correspond to columns by index. Limit plans to 16 KiB. Paths resolve against the working directory.
 
 - Set header explicitly. With CSV and header enabled, the first logical record must contain exactly the configured field names once each, in any order. Header names are case sensitive. Header validation occurs on run. Row numbers exclude the header. With header disabled CSV remains positional. JSONL requires header false.
 - Each rule specifies kind (string, integer, float or boolean), casing (keep, upper or lower), fallback and equals. Use keep for non-string columns. Use JSON null to disable fallback or equals. Otherwise supply a string literal to cast, including quoted numeric or boolean values in YAML.
@@ -36,8 +35,8 @@ See [the complete example](example.yaml). A plan path ending in .yaml or .yml is
 
 Typed jobs use manifest version 3. Its integrity check includes the filter count. Start a new output directory for any plan change. Restart verifies the original header, previously published parts and saved source identity, then resumes at the byte cursor. A batch closes after about 1 MiB of output or 8 MiB of input to bound replay for heavily filtered jobs. One logical record may cross a threshold.
 
-The [original string pipeline](PIPELINES.md) keeps manifest version 2. Readers accept older v2 manifests without filtered and treat that count as zero. The legacy two-path invocation is unchanged.
+The [original string pipeline](pipelines.md) keeps manifest version 2. Readers accept older v2 manifests without filtered and treat that count as zero. The legacy two-path invocation is unchanged.
 
 ## Full-width smoke benchmark
 
-From cli, run `python3 benchmark.py /path/to/blood-etl --full` with 5 GiB free, GNU time and systemd user scopes. One Ubuntu Multipass run of the v1 string pipeline read and wrote 2 GiB in 78.20 s (26.19 MiB/s input throughput). GNU time reported 3,328 KiB peak process RSS. The scope requested CPUQuota=100%, MemoryMax=512M and MemorySwapMax=0. The script verified all 524,288 identical 4 KiB JSONL records across 2,048 parts after timing. The measurement excludes fixture generation, verification, cgroup cache use and typed conversion costs. It is a single synthetic run.
+From the repository root, run `python3 benchmarks/projection_benchmark.py /path/to/blood-etl --full` with 5 GiB free, GNU time and systemd user scopes. One Ubuntu Multipass run of the v1 string pipeline read and wrote 2 GiB in 78.20 s (26.19 MiB/s input throughput). GNU time reported 3,328 KiB peak process RSS. The scope requested CPUQuota=100%, MemoryMax=512M and MemorySwapMax=0. The script verified all 524,288 identical 4 KiB JSONL records across 2,048 parts after timing. The measurement excludes fixture generation, verification, cgroup cache use and typed conversion costs. It is a single synthetic run.

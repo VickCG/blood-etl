@@ -1,4 +1,4 @@
-"""Structural checks for the Blood declarations and block syntax used by cli."""
+"""Structural checks for the Blood declarations and block syntax used by src."""
 from pathlib import Path
 import re
 import sys
@@ -76,9 +76,9 @@ def check(source):
 if __name__ == "__main__":
     errors = [
         f"{path.relative_to(ROOT)}:{number}: {message}"
-        for path in sorted((ROOT / "cli").rglob("*.blood"))
+        for path in sorted((ROOT / "src").rglob("*.blood"))
         for number, message in check(path.read_text(encoding="utf-8"))
     ]
     if errors:
         sys.exit("\n".join(errors))
-    print("Blood CLI structural checks passed.")
+    print("Blood structural checks passed.")

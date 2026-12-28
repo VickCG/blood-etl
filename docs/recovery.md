@@ -1,13 +1,13 @@
 # Recovery experiment
 
-[recovery_test.py](recovery_test.py) kills a typed JSONL run 30 times, resumes it and compares the result with an uninterrupted run and with expected rows computed independently in [recovery_data.py](recovery_data.py).
+[recovery_test.py](../tests/recovery_test.py) kills a typed JSONL run 30 times, resumes it and compares the result with an uninterrupted run and with expected rows computed independently in [recovery_data.py](../tests/recovery_data.py).
 
 ## Run
 
-Linux with systemd user scopes, strace, GNU time, Python 3.11 or later and free disk of about 1.3 times the input size. From cli, with a release build:
+Linux with systemd user scopes, strace, GNU time, Python 3.11 or later and free disk of about 1.3 times the input size. From the repository root, with a release build:
 
 ```sh
-python3 recovery_test.py /path/to/blood-etl --work /path/to/scratch --report report.json
+python3 tests/recovery_test.py /path/to/blood-etl --work /path/to/scratch --report report.json
 ```
 
 Use --size-mib for a shorter rehearsal. Every attempt runs with one CPU, 512 MiB of memory and swap disabled.
@@ -40,7 +40,7 @@ The combined attempt time includes work redone after each kill and strace overhe
 
 ## Fixed: first checkpoint
 
-The first run of this experiment, on commit d90b471, found that a run killed before its first manifest was renamed into place could not resume. The temporary file made the directory look used, so every later run exited 1. The legacy runner, configured pipelines and connector export shared the rule. All three now treat a directory holding only temporary files of their own state file as new. [first_checkpoint_test.py](first_checkpoint_test.py) failed for all three before the change and passes after it.
+The first run of this experiment, on commit d90b471, found that a run killed before its first manifest was renamed into place could not resume. The temporary file made the directory look used, so every later run exited 1. The legacy runner, configured pipelines and connector export shared the rule. All three now treat a directory holding only temporary files of their own state file as new. [first_checkpoint_test.py](../tests/first_checkpoint_test.py) failed for all three before the change and passes after it.
 
 ## Not covered
 

@@ -1,0 +1,42 @@
+namespace etl
+
+fn is_connector(command: str) -> bool {
+    if command == "pg-export" || command == "pg-load" { return true }
+    if command == "sqlite-export" || command == "sqlite-load" { return true }
+    command == "parquet"
+}
+
+fn run_connector(arguments: Vec<str>) -> u8
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    try {
+        if !is_safe_path(arguments[1]) || !is_safe_path(arguments[2]) { fail InvalidConnector {} }
+        let result = dispatch_connector(arguments[0], arguments[1], arguments[2])?
+        print_result(result)?
+        0
+    } catch {
+        InvalidConnector => {
+            std.sys.Stdio.eprintln("E_CONNECTOR_CONFIG: check paths, table and source settings")
+            EXIT_USAGE
+        }
+        _ => {
+            std.sys.Stdio.eprintln("E_CONNECTOR: check client, permissions, schema and state")
+            EXIT_FAILURE
+        }
+    }
+}
+
+fn dispatch_connector(command: str, first: str, second: str) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
+    if command == "parquet" { return write_parquet(first, second)? }
+    if command == "pg-export" || command == "sqlite-export" {
+        return export_rows(command, first, second)?
+    }
+    let transfer = scan_transfer(first, 0)?
+    if command == "pg-load" {
+        load_postgres(first, second)?
+    } else {
+        load_sqlite(first, second, transfer.rows)?
+    }
+    std.json.encode(transfer)
+}

@@ -40,7 +40,7 @@ Replace hand-written or external parts with official Blood packages one at a tim
 | --- | --- | --- |
 | CSV field parsing | Done with pkg/csv | The ETL keeps record boundaries and byte offsets so existing checkpoints stay valid |
 | YAML plans | Done with pkg/yaml | The Python converter is removed. Scalars follow YAML 1.2 |
-| SQLite | Done with pkg/bsqlite | No sqlite3 client. First load is slower, and some existing schemas are refused. See [connectors](cli/CONNECTORS.md#sqlite) |
+| SQLite | Done with pkg/bsqlite | No sqlite3 client. First load is slower, and some existing schemas are refused. See [connectors](docs/connectors.md#sqlite) |
 | PostgreSQL | Next experiment with pkg/pg | Keep psql until authentication, TLS maturity, COPY streaming, retries and ambiguous commits are verified |
 | Columnar processing | Benchmark pkg/arrow | Adopt only if it beats row processing on the same workload |
 | Parquet writing | Keep the DuckDB CLI | pkg/parquet was found to read only at v0.0.25 |
@@ -52,6 +52,6 @@ Use a seeded 2 GiB input on one CPU with 512 MiB of memory and swap disabled. In
 
 The initial research targets are a core binary below 50 MB, peak process-tree RSS below 384 MiB and p95 validation startup below 100 ms over 30 runs. Report hardware, toolchain, compression and dataset alongside results. List any native runtime dependencies separately.
 
-Status 2026-12-28: the [first run](cli/RECOVERY.md) recovered from 30 interruptions on 2 GiB of JSONL. The first run found that a kill before the first checkpoint blocked resume, which is now fixed. CSV input is not covered.
+Status 2026-12-28: the [first run](docs/recovery.md) recovered from 30 interruptions on 2 GiB of JSONL. The first run found that a kill before the first checkpoint blocked resume, which is now fixed. CSV input is not covered.
 
 Defer global sorting, joins, distributed scheduling, dynamic plugins and hosted management until the local recovery contract is verified.

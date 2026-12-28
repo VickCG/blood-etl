@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def check(root):
-    for name in ("AGENTS.md", "ENGINEERING.md", "CONTRIBUTING.md", "README.md"):
+    for name in ("AGENTS.md", "docs/engineering.md", "CONTRIBUTING.md", "README.md"):
         path = root / name
         if not path.is_file() or not path.read_text(encoding="utf-8").strip():
             yield f"Missing or empty: {name}"

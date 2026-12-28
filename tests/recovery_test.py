@@ -1,7 +1,7 @@
 """Recovery experiment for Linux: kill a run repeatedly, resume it and compare every row.
 
 Needs systemd user scopes, strace and free disk of about 1.3 times the input size.
-Run from cli: python3 recovery_test.py ./blood-etl --work DIR --report report.json
+Run from the repository root: python3 tests/recovery_test.py ./blood-etl --work DIR --report report.json
 """
 import argparse
 import hashlib

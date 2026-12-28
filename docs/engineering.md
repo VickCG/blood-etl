@@ -18,6 +18,20 @@ Use a modular monolith with a pull-based pipeline. Start with functions and conc
 
 Dependency direction: CLI wires concrete adapters to the runner. Runner and adapters depend on core contracts. Core has no dependency on either. Keep these logical boundaries in one package until an independently reusable component justifies a split.
 
+### Source layout
+
+| Directory | Contents |
+| --- | --- |
+| src/cli | Entry point, command dispatch, exit codes |
+| src/config | Plan types, JSON and YAML loading, validation |
+| src/transforms | Typed casts, filters and string projections |
+| src/formats | CSV fields and record boundaries |
+| src/runner | Batches, checkpoints, restore and the legacy JSONL runner |
+| src/connectors | PostgreSQL, SQLite, Parquet, incremental export and external clients |
+| tests | Python integration tests. Blood unit tests stay beside the code they test |
+
+Blood compiles every directory into one package and one namespace, so the compiler does not enforce these boundaries. Reviews do.
+
 ### Patterns and limits
 
 - **Pipes and Filters** for ordered transforms. Fuse cheap operations within one pass over a batch. Avoid a queue or full copy between each operation.
@@ -29,7 +43,7 @@ Dependency direction: CLI wires concrete adapters to the runner. Runner and adap
 ## 2. Blood code conventions
 
 1. Pin a known working compiler and dependency resolutions. Record the exact build platform. Isolate toolchain upgrades in a separate change with recovery compatibility tests.
-2. Follow the [shared Blood conventions](.claude/rules/code-style.md). Use the formatter from the pinned toolchain when available. Mirror its standard library naming. Default to snake_case for functions and locals, PascalCase for types. Include units such as max_batch_bytes and timeout_ms. Use domain types for offsets, row counts and schema versions where mixing them could corrupt state.
+2. Follow the [shared Blood conventions](../.claude/rules/code-style.md). Use the formatter from the pinned toolchain when available. Mirror its standard library naming. Default to snake_case for functions and locals, PascalCase for types. Include units such as max_batch_bytes and timeout_ms. Use domain types for offsets, row counts and schema versions where mixing them could corrupt state.
 3. Prefer small explicit functions with early error returns. Use Blood's needs and fails declarations for dependencies and expected failures. Use provide at the composition boundary for live or test services. Confirm exact syntax against the pinned compiler.
 4. Parse raw settings once. Resolve column names to indices during planning. Keep borrowed data within the reader buffer lifetime. Copy only values that must survive the next read. Check offset arithmetic and allocation sizes.
 5. Treat malformed input, permissions, timeouts and full disks as recoverable program errors with actionable diagnostics. Reserve assertions for internal invariants. Never discard a flush, close or synchronization failure.

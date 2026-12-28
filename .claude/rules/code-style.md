@@ -1,6 +1,6 @@
 # Blood code conventions
 
-Apply to hand-written production code and tests under cli. Keep the same habits in new packages. Prioritize KISS, YAGNI, single responsibility and then reuse. Pick a pattern only when it makes the next change easier to read.
+Apply to hand-written production code and tests under src. Keep the same habits in new packages. Prioritize KISS, YAGNI, single responsibility and then reuse. Pick a pattern only when it makes the next change easier to read.
 
 ## Structural limits
 
@@ -22,4 +22,4 @@ Apply to hand-written production code and tests under cli. Keep the same habits 
 
 ## Verification
 
-Run `python3 scripts/check_style.py` from the repository root. It checks the common Blood source forms used here. Review callbacks, algorithmic cost, naming, ownership and layering manually. Run `blood lint`, `blood test`, a release build and the affected integration suites in cli. Resolve violations by restructuring the code. Do not add per-file suppressions.
+Run `python3 scripts/check_style.py` from the repository root. It checks the common Blood source forms used here. Review callbacks, algorithmic cost, naming, ownership and layering manually. Run `blood lint`, `blood test`, a release build from the repository root, then the affected integration suites in tests. Resolve violations by restructuring the code. Do not add per-file suppressions.

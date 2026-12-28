@@ -15,12 +15,6 @@ pub struct ConnectorFailure {}
 @derive(Copy)
 pub struct InvalidConnector {}
 
-fn is_connector(command: str) -> bool {
-    if command == "pg-export" || command == "pg-load" { return true }
-    if command == "sqlite-export" || command == "sqlite-load" { return true }
-    command == "parquet"
-}
-
 fn is_safe_path(path: str) -> bool {
     if path == "" || std.text.starts_with(path, "-") { return false }
     for index in 0..std.text.len(path) {
@@ -53,25 +47,6 @@ fn run_client(command: std.sys.Command)
             retries += 1
             delay_ns *= 2
         } else { fail ConnectorFailure {} }
-    }
-}
-
-fn run_connector(arguments: Vec<str>) -> u8
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env } {
-    try {
-        if !is_safe_path(arguments[1]) || !is_safe_path(arguments[2]) { fail InvalidConnector {} }
-        let result = dispatch_connector(arguments[0], arguments[1], arguments[2])?
-        print_result(result)?
-        0
-    } catch {
-        InvalidConnector => {
-            std.sys.Stdio.eprintln("E_CONNECTOR_CONFIG: check paths, table and source settings")
-            EXIT_USAGE
-        }
-        _ => {
-            std.sys.Stdio.eprintln("E_CONNECTOR: check client, permissions, schema and state")
-            EXIT_FAILURE
-        }
     }
 }
 

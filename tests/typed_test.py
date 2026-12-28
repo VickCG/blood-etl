@@ -19,7 +19,7 @@ def example_plan():
 
 
 def check_yaml(exe, root):
-    example = Path(__file__).with_name("example.yaml").read_text()
+    example = (Path(__file__).resolve().parents[1] / "examples/typed-stores/plan.yaml").read_text()
     config = root / "plan.yaml"
 
     def validate(text, code):

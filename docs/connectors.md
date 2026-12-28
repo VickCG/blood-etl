@@ -12,7 +12,7 @@ Experimental Linux commands for Blood 0.0.25. SQLite is built into the executabl
 
 ## Local example
 
-Run from cli. Only the last two commands need the DuckDB CLI.
+Run from the repository root. Only the last two commands need the DuckDB CLI.
 
 ```sh
 work=$(mktemp -d)
@@ -29,7 +29,7 @@ duckdb -c "SELECT id, payload FROM 'columnar/rows.parquet' ORDER BY id"
 
 Each transfer file must be immutable UTF-8 JSONL with one object per line, no duplicate keys, a positive signed 64-bit integer id in strictly increasing order, and records at most 1 MiB. Use regular files. Use private directories on a local filesystem and provide an empty existing directory for each new export. Temporary watermark files left by a killed first run do not count. Paths accept ASCII letters, digits, dots, underscores, hyphens and slashes and cannot begin with a hyphen.
 
-To transform exported data, pass a committed part as input to a [typed plan](TYPED.md). Retain id as an integer. Each connector invocation consumes one file. Preserve numeric part order when loading a multi-part export.
+To transform exported data, pass a committed part as input to a [typed plan](typed-pipelines.md). Retain id as an integer. Each connector invocation consumes one file. Preserve numeric part order when loading a multi-part export.
 
 ## SQLite
 
@@ -71,9 +71,9 @@ Parquet stores a BIGINT id and a UTF-8 payload containing the entire JSON object
 
 Success prints JSON and returns zero. Invalid connector settings return 2. Other failures return 1. Client and engine diagnostics are suppressed to keep credentials and source data out of CLI logs. External client invocations have a 300-second timeout. Only psql exit status 2 triggers up to three retries with 250, 500 and 1000 ms delays. A disconnected load can have an ambiguous commit outcome. Replays require an idempotent target.
 
-Run `python3 connector_test.py ./blood-etl` from cli after building the executable. Install PostgreSQL server tools including initdb and pg_ctl, psql and the DuckDB CLI on PATH, and PyArrow for independent file verification. Python's sqlite3 module reads the SQLite output independently. Run as an unprivileged user. The test creates and stops its own temporary PostgreSQL cluster on a private Unix socket. It does not use an application database.
+Run `python3 tests/connector_test.py ./blood-etl` from the repository root after building the executable. Install PostgreSQL server tools including initdb and pg_ctl, psql and the DuckDB CLI on PATH, and PyArrow for independent file verification. Python's sqlite3 module reads the SQLite output independently. Run as an unprivileged user. The test creates and stops its own temporary PostgreSQL cluster on a private Unix socket. It does not use an application database.
 
-Run `python3 pending_export_test.py ./blood-etl` to check that failed exports leave no pending files. It needs no PostgreSQL server.
+Run `python3 tests/pending_export_test.py ./blood-etl` to check that failed exports leave no pending files. It needs no PostgreSQL server.
 
 ### Local smoke measurements
 

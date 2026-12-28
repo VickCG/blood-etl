@@ -1,0 +1,11 @@
+namespace etl
+
+fn has_only_leftovers(directory: str, state_name: str)
+    -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list(directory)?
+    let prefix = ".$state_name.blood-tmp-"
+    for index in 0..entries.len() {
+        if !std.text.starts_with(entries[index].name, prefix) { return false }
+    }
+    true
+}

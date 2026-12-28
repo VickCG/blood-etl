@@ -6,7 +6,7 @@ Read the [shared Blood conventions](.claude/rules/code-style.md) and run `python
 
 ## Change workflow
 
-1. Read [the engineering guide](ENGINEERING.md). For a small fix, start with a failing test. For a public contract change, describe the user problem, example input/output, alternatives, compatibility impact and rollback plan in an issue or the PR.
+1. Read [the engineering guide](docs/engineering.md). For a small fix, start with a failing test. For a public contract change, describe the user problem, example input/output, alternatives, compatibility impact and rollback plan in an issue or the PR.
 2. Work on a short-lived branch. Keep changes reviewable and separate refactors from behavior changes. Use synthetic fixtures and a disposable directory. Never attach customer files or connection strings.
 3. After package bootstrap, use the repository-pinned compiler, run `blood test` from the package and follow the build instructions in the project README. Include any failing seed or replay command. Until bootstrap, label examples as proposals.
 4. Update interface documentation and the changelog for user-visible changes. Record a short architecture decision for changes to cursor semantics, persistence, delivery guarantees, dependency model or supported platforms.
