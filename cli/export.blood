@@ -42,7 +42,7 @@ fn load_watermark(directory: str, source: str) -> Watermark
     needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, ConnectorFailure } {
     let path = "$directory/watermark.json"
     if !std.sys.Fs.exists(path)? {
-        if std.sys.Fs.list(directory)?.len() != 0 { fail ConnectorFailure {} }
+        if !has_only_leftovers(directory, "watermark.json")? { fail ConnectorFailure {} }
         let initial = Watermark {
             version: 1, source: source.clone(), last_id: 0, parts: 0, rows: 0, checksum: 0, seal: 0
         }

@@ -33,4 +33,6 @@ Use a seeded 2 GiB input on one CPU with 512 MiB of memory and swap disabled. In
 
 The initial research targets are a core binary below 50 MB, peak process-tree RSS below 384 MiB and p95 validation startup below 100 ms over 30 runs. Report hardware, toolchain, compression and dataset alongside results. List any native runtime dependencies separately.
 
+Status 2026-12-28: the [first run](cli/RECOVERY.md) recovered from 30 interruptions on 2 GiB of JSONL. The first run found that a kill before the first checkpoint blocked resume, which is now fixed. CSV input is not covered.
+
 Defer global sorting, joins, distributed scheduling, dynamic plugins and hosted management until the local recovery contract is verified.

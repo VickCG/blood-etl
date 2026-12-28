@@ -58,7 +58,7 @@ fn restore_legacy(directory: str, source: str)
         state = std.json.decode<State>(std.sys.Fs.read_text(path)?)?
         if state.version != 1 || state.source != source { fail Conflict {} }
     } else {
-        if std.sys.Fs.list(directory)?.len() != 0 { fail Conflict {} }
+        if !has_only_leftovers(directory, "manifest.json")? { fail Conflict {} }
         save(path, state)?
     }
     if state.parts == 0 && (state.rows != 0 || state.rejected != 0) { fail Conflict {} }

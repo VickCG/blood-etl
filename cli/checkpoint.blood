@@ -115,7 +115,7 @@ fn restore_progress(pipeline: Pipeline, metadata: std.sys.Stat)
     let path = "$directory/manifest.json"
 
     if !std.sys.Fs.exists(path)? {
-        if std.sys.Fs.list(directory)?.len() != 0 { fail Conflict {} }
+        if !has_only_leftovers(directory, "manifest.json")? { fail Conflict {} }
         initial.seal = state_seal(initial)
         checkpoint(path, initial)?
         return initial

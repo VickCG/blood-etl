@@ -16,7 +16,7 @@ printf '%s\n' '{"id":1,"name":"  Hà Nội  "}' > "$work/input.jsonl"
 cat "$work/out/part-0.jsonl"
 ```
 
-Python is used only by the integration checks. The executable handles reading, transformation, locking, durable writes and restart. Supply a regular immutable UTF-8 JSONL file and an existing empty private directory on a trusted local filesystem. Keep the input outside the destination. Run the same command to resume.
+Python is used only by the integration checks. The executable handles reading, transformation, locking, durable writes and restart. Supply a regular immutable UTF-8 JSONL file and an existing empty private directory on a trusted local filesystem. Keep the input outside the destination. Run the same command to resume. A run killed while writing its first manifest leaves only a temporary manifest file, which the next run ignores. [first_checkpoint_test.py](first_checkpoint_test.py) covers this for every command with state, using strace.
 
 The fixed projection emits an unsigned 64-bit id and a trimmed string name. Other fields are not preserved. Decode failures and blank names produce one-based source line numbers in reject-N.jsonl. Reader failures such as oversized lines (1 MiB limit) stop the run. A batch closes after reaching 1 MiB of encoded output including rejects, so it may exceed the target by one record.
 

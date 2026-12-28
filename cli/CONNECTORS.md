@@ -27,7 +27,7 @@ printf '%s\n' '{"id":1,"name":"Hà Nội"}' '{"id":3,"name":null}' > input.jsonl
 duckdb -c "SELECT id, payload FROM 'columnar/rows.parquet' ORDER BY id"
 ```
 
-Each transfer file must be immutable UTF-8 JSONL with one object per line, no duplicate keys, a positive signed 64-bit integer id in strictly increasing order, and records at most 1 MiB. Use regular files. Use private directories on a local filesystem and provide an empty existing directory for each new export. Paths accept ASCII letters, digits, dots, underscores, hyphens and slashes and cannot begin with a hyphen.
+Each transfer file must be immutable UTF-8 JSONL with one object per line, no duplicate keys, a positive signed 64-bit integer id in strictly increasing order, and records at most 1 MiB. Use regular files. Use private directories on a local filesystem and provide an empty existing directory for each new export. Temporary watermark files left by a killed first run do not count. Paths accept ASCII letters, digits, dots, underscores, hyphens and slashes and cannot begin with a hyphen.
 
 To transform exported data, pass a committed part as input to a [typed plan](TYPED.md). Retain id as an integer. Each connector invocation consumes one file. Preserve numeric part order when loading a multi-part export.
 
