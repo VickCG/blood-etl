@@ -1,6 +1,14 @@
 namespace etl
 
 const POSTGRES_NAME_BYTES: u64 = 63
+const TOTALS_SUFFIX: str = ".totals"
+const MAX_TOTALS_BYTES: u64 = 256
+
+@derive(std.Json, Copy)
+pub struct SnapshotTotals {
+    pub rows: u64
+    pub bytes: u64
+}
 
 fn check_table(table: str) fails { InvalidConnector } {
     if table == "" || std.text.len(table) > POSTGRES_NAME_BYTES { fail InvalidConnector {} }
@@ -38,9 +46,13 @@ fn postgres_snapshot(table: str, after: i64, path: str) -> std.sys.Command {
     let predicate = if after == 0 { "TRUE" } else { "id > $after" }
     let from_table = "FROM public.\"$table\" AS source"
     let query = "SELECT row_to_json(source) $from_table WHERE $predicate ORDER BY id"
+    let redirect = "\\o '$path$TOTALS_SUFFIX'"
+    let line_bytes = "octet_length(convert_to(row_to_json(source)::text, current_setting('client_encoding'))) + 1"
+    let sizes = "'rows', count(*), 'bytes', coalesce(sum($line_bytes), 0)"
+    let totals = "SELECT json_build_object($sizes) $from_table WHERE $predicate"
     let arguments: Vec<str> = [
-        "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1",
-        "-v", "FETCH_COUNT=64", "-c", snapshot, "-c", query, "-c", "COMMIT"
+        "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1", "-v", "FETCH_COUNT=64",
+        "-c", snapshot, "-c", query, "-c", redirect, "-c", totals, "-c", "COMMIT"
     ]
     connector_command("psql", arguments, .File { path: path.clone() })
 }
@@ -61,4 +73,13 @@ fn load_postgres(path: str, table: str)
         "-c", stage, "-c", copy, "-c", "$target $select_rows $update $changed"
     ]
     run_client(connector_command("psql", arguments, .Null))?
+}
+
+fn verify_snapshot(path: str, delta: Transfer) needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, ConnectorFailure } {
+    let totals_path = "$path$TOTALS_SUFFIX"
+    if std.sys.Fs.stat(totals_path)?.len > MAX_TOTALS_BYTES { fail ConnectorFailure {} }
+    let totals = std.json.decode<SnapshotTotals>(std.sys.Fs.read_text(totals_path)?)?
+    if totals.rows != delta.rows || totals.bytes != std.sys.Fs.stat(path)?.len { fail ConnectorFailure {} }
+    std.sys.Fs.remove(totals_path)?
 }

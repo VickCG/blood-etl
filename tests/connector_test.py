@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -159,6 +160,27 @@ def check_interruption(fixture):
     assert fixture.rows("interrupt/part-1.jsonl") == [dict(id=7, name="later")]
 
 
+def check_lost_output(fixture):
+    fixture.sql("CREATE TABLE lossy(id bigint PRIMARY KEY, name text);"
+                "INSERT INTO lossy SELECT id, repeat('é', 100) FROM generate_series(1,5) AS id")
+    previous = fixture.env["PATH"]
+    real = shutil.which("psql", path=previous)
+    client = fixture.root / "psql"
+    for name, damage in (("lost-row", "2d"), ("lost-bytes", "2s/é//")):
+        directory = fixture.root / name
+        directory.mkdir()
+        client.write_text(f'#!/bin/sh\n"{real}" "$@" > raw || exit\nsed \'{damage}\' raw\n')
+        client.chmod(0o700)
+        fixture.env["PATH"] = f"{fixture.root}:{previous}"
+        try:
+            fixture.run("pg-export", "lossy", name, code=1)
+        finally:
+            fixture.env["PATH"] = previous
+        assert [path.name for path in directory.iterdir()] == ["watermark.json"]
+        assert fixture.run("pg-export", "lossy", name)["rows"] == 5
+        assert sorted(path.name for path in directory.iterdir()) == ["part-0.jsonl", "watermark.json"]
+
+
 def benchmark(fixture):
     fixture.sql("CREATE TABLE bench AS SELECT id, repeat('x', 80) AS label "
                 "FROM generate_series(1,100000) AS id;"
@@ -219,14 +241,20 @@ def check_parquet(fixture):
     assert [json.loads(record["payload"]) for record in records] == fixture.rows(source)
 
 
-with private_cluster() as database:
-    check_postgres(database)
-    check_sqlite(database)
-    check_retries(database)
-    check_interruption(database)
-    database.sql("CREATE TABLE target_edge(id bigint PRIMARY KEY, payload jsonb NOT NULL)")
-    check_empty_and_large_keys(database)
-    check_pipeline(database)
-    benchmark(database)
-    check_parquet(database)
-    print("PASS: PostgreSQL, SQLite, retries, rollback, incremental exports and Parquet")
+def main():
+    with private_cluster() as database:
+        check_postgres(database)
+        check_sqlite(database)
+        check_retries(database)
+        check_interruption(database)
+        check_lost_output(database)
+        database.sql("CREATE TABLE target_edge(id bigint PRIMARY KEY, payload jsonb NOT NULL)")
+        check_empty_and_large_keys(database)
+        check_pipeline(database)
+        benchmark(database)
+        check_parquet(database)
+        print("PASS: PostgreSQL, SQLite, retries, rollback, incremental exports and Parquet")
+
+
+if __name__ == "__main__":
+    main()

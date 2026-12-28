@@ -19,3 +19,4 @@ Notable changes to this project. There is no release yet.
 
 - A run killed before its first checkpoint can resume.
 - Failed and interrupted exports no longer leave pending files behind.
+- `pg-export` no longer publishes a partial file and moves past the missing rows when `psql` loses output and exits 0, for example on a full disk. Export again into a new directory if an earlier build may have done so.
