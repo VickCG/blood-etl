@@ -33,7 +33,7 @@ See [the complete example](../examples/typed-stores/plan.yaml). A plan path endi
 
 ## State and compatibility
 
-Typed jobs use manifest version 3. Its integrity check includes the filter count. Start a new output directory for any plan change. Restart verifies the original header, previously published parts and saved source identity, then resumes at the byte cursor. A batch closes after about 1 MiB of output or 8 MiB of input to bound replay for heavily filtered jobs. One logical record may cross a threshold.
+Typed jobs use manifest version 3. Its integrity check includes the filter count. Start a new output directory for any plan change. Restart verifies the original header, previously published parts and saved source identity, then resumes at the byte cursor. A part closes after about 16 MiB of output or 128 MiB of input to bound replay for heavily filtered jobs. One logical record may cross a threshold.
 
 The [original string pipeline](pipelines.md) keeps manifest version 2. Readers accept older v2 manifests without filtered and treat that count as zero. The legacy two-path invocation is unchanged.
 

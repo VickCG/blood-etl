@@ -10,15 +10,15 @@ A local ETL command line tool with bounded memory, typed transformations and res
 
 **2 GiB of JSONL · 6.75 MiB peak RSS · 30 successful resumes.** In the [alpha.1 recovery test](docs/recovery.md#release-v010-alpha1), we interrupted one pipeline 30 times. After the final restart, every output file matched the uninterrupted run byte for byte.
 
-**Performance preview · unreleased SIMD build**
-The [development build](#performance) processed **1 GB of CSV in 4.65–4.67 seconds** on a one-CPU quota. It trimmed, cast, uppercased and filtered rows, then wrote the matches as JSONL. Peak process memory stayed **below 5 MiB** on both runners.
+**Faster in alpha.2**
+In the [1 GB benchmark](#performance), the build that alpha.2 is made from processed **1 GB of CSV in 4.65–4.67 seconds** on a one-CPU quota. It trimmed, cast, uppercased and filtered rows, then wrote the matches as JSONL. Peak process memory stayed **below 5 MiB** on both runners.
 
 ## Install
 
 The release runs on Linux x86-64 with an x86-64-v3 CPU (Intel Haswell, AMD Excavator or newer) and glibc 2.38 or later, such as Ubuntu 24.04 or Debian 13. Blood and a compiler are not needed.
 
 ```sh
-version=v0.1.0-alpha.1
+version=v0.1.0-alpha.2
 name=blood-etl-$version-linux-x86_64-v3
 base=https://github.com/VickCG/blood-etl/releases/download/$version
 curl -fsSLO "$base/$name.tar.gz"
@@ -111,7 +111,7 @@ The alpha.1 build also passed [829 disk-full trials](docs/recovery.md#release-v0
 
 ## Performance
 
-The [1 GB benchmark](https://github.com/VickCG/blood-etl/actions/runs/52444970690) compared the unreleased SIMD build with the `dev` baseline on the same runners. The combined transformation ran **3.0× faster on AMD** and **3.6× faster on Intel**. The alpha.1 download above predates these optimizations.
+The [1 GB benchmark](https://github.com/VickCG/blood-etl/actions/runs/52444970690) compared the SIMD build with the previous `dev` build on the same runners. The combined transformation ran **3.0× faster on AMD** and **3.6× faster on Intel**.
 
 | CSV workload | AMD EPYC 9V45 | Intel Xeon 6973P-C |
 | --- | ---: | ---: |
@@ -122,7 +122,7 @@ The [1 GB benchmark](https://github.com/VickCG/blood-etl/actions/runs/5244497069
 
 The [suite](benchmarks/suite_benchmark.py) measured input bytes per second using the median elapsed time of five runs on synthetic data. Both runners used Blood 0.0.25, a one-CPU quota, 512 MiB of memory and no swap. Every output passed its digest check. Peak RSS measures process memory and excludes the filesystem cache.
 
-In an [earlier comparison with DuckDB and Sling](docs/benchmarks.md), build `58efbc2` used less than a tenth of DuckDB’s peak process memory and took 2–5 times as long. We have yet to repeat that comparison with the SIMD build.
+In an [earlier comparison with DuckDB and Sling](docs/benchmarks.md), build `58efbc2` used less than a tenth of DuckDB’s peak process memory and took 2–5 times as long. We have yet to repeat that comparison with alpha.2.
 
 ## Limitations
 
@@ -131,7 +131,8 @@ In an [earlier comparison with DuckDB and Sling](docs/benchmarks.md), build `58e
 - A record is at most 1 MiB.
 - Power loss and network filesystems are untested.
 - The executable is dynamically linked against glibc. There is no macOS, Windows or ARM64 build.
-- In v0.1.0-alpha.1 a version 3 plan loads one table. Rows already loaded stay when a later row fails.
+- Rows a version 3 plan already loaded stay when a later row fails.
+- v0.1.0-alpha.1 refuses a job once alpha.2 has committed a part over 10 MiB to it.
 
 ## Build from source
 
