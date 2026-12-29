@@ -11,6 +11,7 @@ pub struct Batch {
     pub sink: CastSink
     pub marks: RecordMarks
     pub packer: Packer
+    pub output: str
 }
 
 fn new_batch(projection: Projection) -> Batch {
@@ -19,7 +20,8 @@ fn new_batch(projection: Projection) -> Batch {
         strings: new_string_stage(projection.pipeline.plan),
         typed: new_typed_stage(projection), sink: new_cast_sink(),
         marks: new_record_marks(projection.pipeline.plan.format == "csv"),
-        packer: new_packer(projection.pipeline.plan.output)
+        packer: new_packer(projection.pipeline.plan.output),
+        output: projection.pipeline.plan.output.clone()
     }
 }
 

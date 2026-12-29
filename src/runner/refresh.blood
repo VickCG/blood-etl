@@ -1,0 +1,205 @@
+namespace etl
+
+const DIGEST_NAME_BYTES: u64 = 32
+
+struct SourceFile {
+    pub path: str
+    pub digest: str
+    pub bytes: u64
+    pub identity: str
+}
+
+struct Staging {
+    pub spec: RunSpec
+    pub meter: Meter
+    pub directory: str
+}
+
+fn collection_identity(spec: RunSpec) -> u64 {
+    let encoded = std.bytes.Bytes.new()
+    encoded.push_str("collection:")
+    encoded.push_str(std.json.encode(spec.pipeline.clone()))
+    encoded.push_str(std.json.encode(spec.source_columns.clone()))
+    std.hash.xxh64(encoded.view_of(), 0)
+}
+
+fn inspect_sources(paths: Vec<str>)
+    -> Vec<SourceFile> needs { std.sys.Fs } fails { std.sys.IoError, Conflict } {
+    let sources: Vec<SourceFile> = []
+    for index in 0..paths.len() { sources.push(inspect_source(paths[index])?) }
+    sources
+}
+
+fn inspect_source(path: str)
+    -> SourceFile needs { std.sys.Fs } fails { std.sys.IoError, Conflict } {
+    let (digest, metadata) = digest_file(path)?
+    SourceFile {
+        path: path.clone(), digest: digest, bytes: metadata.len,
+        identity: identify_source(metadata)
+    }
+}
+
+fn check_extends(index: Generation, sources: Vec<SourceFile>) fails { Refused } {
+    let published: Vec<Content> = []
+    for position in 0..index.partitions.len() {
+        published.push(Content {
+            path: index.partitions[position].path.clone(),
+            digest: index.partitions[position].digest.clone()
+        })
+    }
+    match compare_partitions(published, list_contents(sources)) {
+        .Extends => {}
+        .Refuses(refusal) => {
+            fail Refused { code: refusal.code.clone(), partition: refusal.partition }
+        }
+    }
+}
+
+fn list_contents(sources: Vec<SourceFile>) -> Vec<Content> {
+    let listed: Vec<Content> = []
+    for index in 0..sources.len() {
+        listed.push(Content {
+            path: sources[index].path.clone(), digest: sources[index].digest.clone()
+        })
+    }
+    listed
+}
+
+fn partition_spec(spec: RunSpec, input: str, directory: str) -> RunSpec {
+    let shared = spec.pipeline.plan.clone()
+    let plan = Plan {
+        version: shared.version, input: input.clone(), directory: directory.clone(),
+        format: shared.format.clone(), output: shared.output.clone(),
+        columns: shared.columns.clone()
+    }
+    let pipeline = Pipeline {
+        plan: plan, header: spec.pipeline.header, rules: spec.pipeline.rules.clone()
+    }
+    RunSpec {
+        pipeline: pipeline, blank_nulls: spec.blank_nulls.clone(),
+        source_columns: spec.source_columns.clone()
+    }
+}
+
+fn measure_outputs(plan: Plan, parts: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let directory = plan.directory.clone()
+    let extension = plan.output.clone()
+    let total: u64 = 0
+    for index in 0..parts {
+        total += std.sys.Fs.stat("$directory/part-$index.$extension")?.len
+        total += std.sys.Fs.stat("$directory/reject-$index.jsonl")?.len
+    }
+    total
+}
+
+fn verify_partition(spec: RunSpec, partition: Partition)
+    -> u64 needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
+    let directory = "${spec.pipeline.plan.directory}/${partition.directory}"
+    let published = partition_spec(spec, partition.path, directory)
+    let progress = read_progress("$directory/manifest.json")?
+    let is_same_run = progress.parts == partition.parts && progress.checksum == partition.checksum
+    if !progress.complete || !is_same_run { fail Conflict {} }
+
+    verify_parts(published.pipeline.plan, progress)?
+    measure_outputs(published.pipeline.plan, progress.parts)?
+}
+
+fn verify_published(spec: RunSpec, index: Generation)
+    -> u64 needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
+    let total: u64 = 0
+    for position in 0..index.partitions.len() {
+        total += verify_partition(spec, index.partitions[position])?
+    }
+    total
+}
+
+fn stage_partition(staging: Staging, source: SourceFile)
+    -> (Partition, u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
+    let identity = std.hash.xxh64(source.identity, 0)
+    let name = "${source.digest[0..DIGEST_NAME_BYTES]}-$identity"
+    ensure_durable_directory(staging.directory, name)?
+    let spec = partition_spec(staging.spec, source.path, "${staging.directory}/$name")
+
+    let progress = run_pipeline(spec, staging.meter)?
+    if progress.source != source.identity { fail Conflict {} }
+    let written = measure_outputs(spec.pipeline.plan, progress.parts)?
+    let partition = Partition {
+        path: source.path.clone(), bytes: source.bytes, digest: source.digest.clone(),
+        directory: "$PARTITIONS_NAME/$name", rows: progress.rows, rejected: progress.rejected,
+        filtered: progress.filtered, parts: progress.parts, checksum: progress.checksum
+    }
+    (partition, written)
+}
+
+fn stage_added(staging: Staging, sources: Vec<SourceFile>, mut index: Generation)
+    -> (u64, u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
+    let transformed: u64 = 0
+    let written: u64 = 0
+    for position in index.partitions.len()..sources.len() {
+        let (partition, output_bytes) = stage_partition(staging, sources[position])?
+        transformed += partition.bytes
+        written += output_bytes
+        index.partitions.push(partition)
+    }
+    (transformed, written)
+}
+
+fn summarize_refresh(index: Generation) -> Refresh {
+    let rows: u64 = 0
+    let rejected: u64 = 0
+    let filtered: u64 = 0
+    let bytes: u64 = 0
+    for position in 0..index.partitions.len() {
+        rows += index.partitions[position].rows
+        rejected += index.partitions[position].rejected
+        filtered += index.partitions[position].filtered
+        bytes += index.partitions[position].bytes
+    }
+    Refresh {
+        generation: index.generation, partitions: index.partitions.len(), reused: 0, added: 0,
+        rows: rows, rejected: rejected, filtered: filtered, verified_input_bytes: bytes,
+        verified_output_bytes: 0, transformed_bytes: 0, written_bytes: 0, complete: true
+    }
+}
+
+fn refresh_collection(collection: Collection, meter: Meter)
+    -> Refresh needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, Refused } {
+    let directory = collection.spec.pipeline.plan.directory.clone()
+    let lock = std.sys.Fs.open(directory, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+
+    let index = load_generation(directory, collection_identity(collection.spec))?
+    let sources = inspect_sources(collection.partitions)?
+    check_extends(index, sources)?
+    let verified_output = verify_published(collection.spec, index)?
+
+    let reused = index.partitions.len()
+    let transformed: u64 = 0
+    let written: u64 = 0
+    if sources.len() > reused {
+        if reused == 0 { publish_generation(directory, mut index)? }
+        ensure_durable_directory(directory, PARTITIONS_NAME)?
+        let staging = Staging {
+            spec: collection.spec.clone(), meter: meter, directory: "$directory/$PARTITIONS_NAME"
+        }
+        let (read_bytes, output_bytes) = stage_added(staging, sources, mut index)?
+        transformed = read_bytes
+        written = output_bytes
+        index.generation += 1
+        publish_generation(directory, mut index)?
+    }
+
+    let summary = summarize_refresh(index)
+    summary.reused = reused
+    summary.added = index.partitions.len() - reused
+    summary.verified_output_bytes = verified_output
+    summary.transformed_bytes = transformed
+    summary.written_bytes = written
+    summary
+}

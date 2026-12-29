@@ -68,13 +68,16 @@ fn verify_progress(progress: Progress) fails { Conflict } {
     if progress.offset != 0 && !progress.complete { fail Conflict {} }
 }
 
-fn initial_progress(pipeline: Pipeline, source: str) -> Progress {
+fn initial_progress(spec: RunSpec, source: str) -> Progress {
     let encoded = std.bytes.Bytes.new()
-    let version: u64 = if pipeline.plan.version == 1 { 2 } else { 3 }
+    let version: u64 = if spec.pipeline.plan.version == 1 { 2 } else { 3 }
     if version == 2 {
-        encoded.push_str(std.json.encode(pipeline.plan.clone()))
+        encoded.push_str(std.json.encode(spec.pipeline.plan.clone()))
     } else {
-        encoded.push_str(std.json.encode(pipeline.clone()))
+        encoded.push_str(std.json.encode(spec.pipeline.clone()))
+    }
+    if spec.source_columns.len() > 0 {
+        encoded.push_str(std.json.encode(spec.source_columns.clone()))
     }
 
     Progress {

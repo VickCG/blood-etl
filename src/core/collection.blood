@@ -1,0 +1,53 @@
+namespace etl
+
+const MAX_PARTITIONS: u64 = 512
+const MAX_INDEX_BYTES: u64 = 1_048_576
+const INDEX_VERSION: u64 = 1
+
+pub struct Collection {
+    pub spec: RunSpec
+    pub partitions: Vec<str>
+}
+
+@derive(std.Json)
+pub struct Partition {
+    pub path: str
+    pub bytes: u64
+    pub digest: str
+    pub directory: str
+    pub rows: u64
+    pub rejected: u64
+    pub filtered: u64
+    pub parts: u64
+    pub checksum: u64
+}
+
+@derive(std.Json)
+pub struct Generation {
+    pub version: u64
+    pub generation: u64
+    pub plan_id: u64
+    pub partitions: Vec<Partition>
+    pub seal: u64
+}
+
+pub struct Content {
+    pub path: str
+    pub digest: str
+}
+
+@derive(std.Json)
+pub struct Refresh {
+    pub generation: u64
+    pub partitions: u64
+    pub reused: u64
+    pub added: u64
+    pub rows: u64
+    pub rejected: u64
+    pub filtered: u64
+    pub verified_input_bytes: u64
+    pub verified_output_bytes: u64
+    pub transformed_bytes: u64
+    pub written_bytes: u64
+    pub complete: bool
+}

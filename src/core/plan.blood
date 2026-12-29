@@ -33,6 +33,17 @@ pub struct Pipeline {
     pub rules: Vec<Rule>
 }
 
+pub struct RunSpec {
+    pub pipeline: Pipeline
+    pub blank_nulls: Vec<bool>
+    pub source_columns: Vec<str>
+}
+
+fn source_width(spec: RunSpec) -> u64 {
+    if spec.source_columns.len() == 0 { return spec.pipeline.plan.columns.len() }
+    spec.source_columns.len()
+}
+
 fn writes_jsonl(output: str) -> bool { output == "jsonl" || output == "jsonl.zst" }
 
 fn writes_zstd(output: str) -> bool { output == "csv.zst" || output == "jsonl.zst" }

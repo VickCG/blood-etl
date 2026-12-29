@@ -1,0 +1,100 @@
+namespace etl
+
+const REPORT_INTERVAL_NS: u64 = 1_000_000_000
+const ESTIMATE_AFTER_NS: u64 = 3_000_000_000
+const ESTIMATE_AFTER_BYTES: u64 = 8_388_608
+const NS_PER_SECOND: u64 = 1_000_000_000
+const RECORDS_PER_CLOCK_CHECK: u64 = 4096
+
+@derive(Copy)
+pub struct Meter {
+    pub is_enabled: bool
+    pub started_ns: u64
+    pub reported_ns: u64
+    pub resumed_bytes: u64
+    pub processed_bytes: u64
+    pub committed_bytes: u64
+    pub total_bytes: u64
+    pub rows: u64
+}
+
+fn new_meter(is_enabled: bool) -> Meter {
+    Meter {
+        is_enabled: is_enabled, started_ns: 0, reported_ns: 0, resumed_bytes: 0,
+        processed_bytes: 0, committed_bytes: 0, total_bytes: 0, rows: 0
+    }
+}
+
+fn start_meter(mut meter: Meter, progress: Progress, total_bytes: u64) needs { std.sys.Clock } {
+    if !meter.is_enabled { return }
+    meter.started_ns = std.sys.Clock.now()
+    meter.reported_ns = meter.started_ns
+    meter.resumed_bytes = progress.offset
+    meter.processed_bytes = progress.offset
+    meter.committed_bytes = progress.offset
+    meter.total_bytes = total_bytes
+    meter.rows = progress.rows
+}
+
+fn observe_record(mut meter: Meter, offset: u64, rows: u64)
+    needs { std.sys.Clock, std.sys.Stdio } {
+    if !meter.is_enabled || rows % RECORDS_PER_CLOCK_CHECK != 0 { return }
+    meter.processed_bytes = offset
+    meter.rows = rows
+    report_if_due(mut meter)
+}
+
+fn observe_commit(mut meter: Meter, committed: Progress)
+    needs { std.sys.Clock, std.sys.Stdio } {
+    if !meter.is_enabled { return }
+    meter.committed_bytes = committed.offset
+    report_if_due(mut meter)
+}
+
+fn finish_meter(mut meter: Meter, progress: Progress) needs { std.sys.Clock, std.sys.Stdio } {
+    if !meter.is_enabled { return }
+    meter.processed_bytes = progress.offset
+    meter.committed_bytes = progress.offset
+    meter.rows = progress.rows
+    report_now(meter, std.sys.Clock.now())
+}
+
+fn report_if_due(mut meter: Meter) needs { std.sys.Clock, std.sys.Stdio } {
+    let now = std.sys.Clock.now()
+    if now - meter.reported_ns < REPORT_INTERVAL_NS { return }
+    meter.reported_ns = now
+    report_now(meter, now)
+}
+
+fn report_now(meter: Meter, now: u64) needs { std.sys.Stdio } {
+    let remaining = estimate_seconds(meter, now - meter.started_ns)
+    let estimate = if remaining is .Some(seconds) { "$seconds" } else { "unknown" }
+    let done = "processed=${meter.processed_bytes} committed=${meter.committed_bytes}"
+    let counts = "total=${meter.total_bytes} rows=${meter.rows}"
+    std.sys.Stdio.eprintln("progress: $done $counts eta_seconds=$estimate")
+}
+
+fn estimate_seconds(meter: Meter, elapsed_ns: u64) -> Option<u64> {
+    if meter.processed_bytes >= meter.total_bytes { return .Some(0) }
+    let done_bytes = meter.processed_bytes - meter.resumed_bytes
+    if elapsed_ns < ESTIMATE_AFTER_NS || done_bytes < ESTIMATE_AFTER_BYTES { return .None }
+
+    let elapsed_seconds = elapsed_ns / NS_PER_SECOND
+    let bytes_per_second = done_bytes / elapsed_seconds
+    if bytes_per_second == 0 { return .None }
+    .Some((meter.total_bytes - meter.processed_bytes) / bytes_per_second)
+}
+
+test "an estimate needs enough time and bytes" {
+    let meter = new_meter(true)
+    meter.total_bytes = 100_000_000
+    meter.processed_bytes = 20_000_000
+    assert estimate_seconds(meter, 1_000_000_000) is .None
+    assert estimate_seconds(meter, 4_000_000_000) == .Some(16)
+
+    meter.resumed_bytes = 19_000_000
+    assert estimate_seconds(meter, 4_000_000_000) is .None
+
+    meter.processed_bytes = meter.total_bytes
+    assert estimate_seconds(meter, 0) == .Some(0)
+}

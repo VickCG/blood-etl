@@ -1,0 +1,36 @@
+namespace etl
+
+const REFUSAL_HINT: str = "hint: the published generation is unchanged. Restore the earlier partitions and plan, or refresh into a new directory"
+
+fn run_refresh_command(command: str, document: str, meter: Meter) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.tasks.Tasks }
+    fails { InvalidPlan, Conflict, std.Malformed, std.sys.IoError, std.json.Bad } {
+    let collection = parse_collection(document)?
+    if command == "validate" {
+        print_result(r#"{"valid":true}"#)?
+        return 0
+    }
+    try {
+        report_refresh(refresh_collection(collection, meter)?)?
+    } catch {
+        Refused { code, partition } => {
+            report_refusal(code, partition)
+            EXIT_FAILURE
+        }
+        _ => ?
+    }
+}
+
+fn report_refresh(summary: Refresh) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let rejected = summary.rejected
+    print_result(std.json.encode(summary))?
+    if rejected > 0 { EXIT_REJECTS } else { 0 }
+}
+
+fn report_refusal(code: str, partition: u64) needs { std.sys.Stdio } {
+    if partition == 0 {
+        report_failure("$code: the plan differs from the published generation", REFUSAL_HINT)
+        return
+    }
+    report_failure("$code: partition $partition of the list cannot be reused", REFUSAL_HINT)
+}

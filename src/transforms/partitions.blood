@@ -1,0 +1,73 @@
+namespace etl
+
+pub enum Comparison {
+    Extends
+    Refuses(Refused)
+}
+
+fn compare_partitions(published: Vec<Content>, candidates: Vec<Content>) -> Comparison {
+    if find_duplicate(candidates) is .Some(position) {
+        return refuses("E_PARTITION_DUPLICATE", position)
+    }
+    for index in 0..published.len() {
+        if index >= candidates.len() { return refuses("E_PARTITION_REMOVED", index) }
+        if candidates[index].path != published[index].path {
+            return refuses("E_PARTITION_ORDER", index)
+        }
+        if candidates[index].digest != published[index].digest {
+            return refuses("E_PARTITION_CHANGED", index)
+        }
+    }
+    .Extends
+}
+
+fn refuses(code: str, index: u64) -> Comparison {
+    .Refuses(Refused { code: code.clone(), partition: index + 1 })
+}
+
+fn find_duplicate(candidates: Vec<Content>) -> Option<u64> {
+    let paths: Map<str, bool> = std.Map.new()
+    let digests: Map<str, bool> = std.Map.new()
+    for index in 0..candidates.len() {
+        let content = Content {
+            path: candidates[index].path.clone(), digest: candidates[index].digest.clone()
+        }
+        if paths.contains_str(content.path) || digests.contains_str(content.digest) {
+            return .Some(index)
+        }
+        paths.put(content.path.clone(), true)
+        digests.put(content.digest.clone(), true)
+    }
+    .None
+}
+
+priv fn contents(pairs: str) -> Vec<Content> {
+    let listed: Vec<Content> = []
+    let entries = pairs.split(" ")
+    for index in 0..entries.len() {
+        if entries[index] == "" { continue }
+        let sides = entries[index].split(":")
+        listed.push(Content { path: sides[0].clone(), digest: sides[1].clone() })
+    }
+    listed
+}
+
+priv fn verdict(published: str, candidates: str) -> str {
+    match compare_partitions(contents(published), contents(candidates)) {
+        .Extends => "extends",
+        .Refuses(refusal) => "${refusal.code} ${refusal.partition}",
+    }
+}
+
+test "only appended partitions extend a published list" {
+    assert verdict("", "a:1 b:2") == "extends"
+    assert verdict("a:1 b:2", "a:1 b:2") == "extends"
+    assert verdict("a:1", "a:1 b:2") == "extends"
+    assert verdict("a:1", "a:1 a:2") == "E_PARTITION_DUPLICATE 2"
+    assert verdict("a:1", "a:1 b:1") == "E_PARTITION_DUPLICATE 2"
+    assert verdict("a:1 b:2", "a:1") == "E_PARTITION_REMOVED 2"
+    assert verdict("a:1 b:2", "b:2") == "E_PARTITION_ORDER 1"
+    assert verdict("a:1 b:2", "b:2 a:1") == "E_PARTITION_ORDER 1"
+    assert verdict("a:1 b:2", "a:9 b:2") == "E_PARTITION_CHANGED 1"
+    assert verdict("a:1 b:2", "c:3 a:1 b:2") == "E_PARTITION_ORDER 1"
+}

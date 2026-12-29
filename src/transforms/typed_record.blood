@@ -13,6 +13,7 @@ pub struct TypedColumn {
 pub struct TypedStage {
     pub columns: Vec<TypedColumn>
     pub is_csv_input: bool
+    pub width: u64
     pub parser: std.json.Doc
     pub fields: CsvFields
     pub members: JsonFields
@@ -52,6 +53,7 @@ fn new_typed_stage(projection: Projection) -> TypedStage {
     }
     TypedStage {
         columns: columns, is_csv_input: projection.pipeline.plan.format == "csv",
+        width: projection.width,
         parser: std.json.Doc.new(), fields: new_csv_fields(), members: new_json_fields(names),
         is_marked: false
     }
@@ -99,8 +101,8 @@ fn matches_filter(sink: CastSink, from: u64, typed: TypedColumn) -> bool {
     std.slice.eq(sink.row.view_range(from, sink.row.len()), expected)
 }
 
-fn finish_row(mut sink: CastSink, is_skipped: bool) -> Outcome {
-    if is_skipped { return .Skip }
+fn finish_row(mut sink: CastSink) -> Outcome {
+    if sink.is_skipped { return .Skip }
     sink.row.push_str("}")
     .Emit
 }
@@ -109,24 +111,31 @@ fn project_json(stage: TypedStage, mut sink: CastSink) -> Outcome {
     let root = stage.parser.root()
     if !root.is_object() { return rejected("E_OBJECT", 0) }
 
-    let is_skipped = false
     for index in 0..stage.columns.len() {
         let from = begin_value(mut sink, stage.columns[index])
         if encode_member(root, stage.columns[index], mut sink) is .Some(code) {
             return rejected(code, index + 1)
         }
-        is_skipped = is_skipped || !matches_filter(sink, from, stage.columns[index])
+        sink.is_skipped = sink.is_skipped || !matches_filter(sink, from, stage.columns[index])
     }
-    finish_row(mut sink, is_skipped)
+    finish_row(mut sink)
 }
 
 fn located_span(stage: TypedStage, index: u64) -> FieldSpan {
-    if stage.is_csv_input { return stage.fields.spans[stage.columns[index].source] }
-    member_span(stage.members, index)
+    if !stage.is_csv_input { return member_span(stage.members, index) }
+    if stage.is_marked { return stage.fields.spans[index] }
+    stage.fields.spans[stage.columns[index].source]
+}
+
+fn mark_selected(mut stage: TypedStage, delimiters: Vec<u64>, end: u64) {
+    stage.fields.spans.clear()
+    for index in 0..stage.columns.len() {
+        let position = stage.columns[index].source
+        stage.fields.spans.push(field_between(delimiters, position, end))
+    }
 }
 
 fn project_spans(source: [u8], stage: TypedStage, mut sink: CastSink) -> Outcome {
-    let is_skipped = false
     for index in 0..stage.columns.len() {
         let from = begin_value(mut sink, stage.columns[index])
         let span = located_span(stage, index)
@@ -134,13 +143,13 @@ fn project_spans(source: [u8], stage: TypedStage, mut sink: CastSink) -> Outcome
         if encode_text(value, stage.columns[index], mut sink) is .Some(code) {
             return rejected(code, index + 1)
         }
-        is_skipped = is_skipped || !matches_filter(sink, from, stage.columns[index])
+        sink.is_skipped = sink.is_skipped || !matches_filter(sink, from, stage.columns[index])
     }
-    finish_row(mut sink, is_skipped)
+    finish_row(mut sink)
 }
 
 fn typed_csv_record(record: [u8], mut stage: TypedStage, mut sink: CastSink) -> Outcome {
-    match locate_fields(record, stage.columns.len(), mut stage.fields) {
+    match locate_fields(record, stage.width, mut stage.fields) {
         .InRecord => project_spans(record, stage, mut sink),
         .InText => project_spans(stage.fields.text.view_of(), stage, mut sink),
         .Unreadable => rejected("E_CSV", 0),
@@ -154,12 +163,14 @@ fn prepare_typed(mut stage: TypedStage, record: [u8], marks: RecordMarks) {
         stage.is_marked = mark_members(record, marks.delimiters, mut stage.members)
         return
     }
-    if marks.delimiters.len() + 1 != stage.columns.len() { return }
-    stage.is_marked = mark_fields(record, marks.delimiters, mut stage.fields.spans)
+    if marks.delimiters.len() + 1 != stage.width || starts_with_mark(record) { return }
+    mark_selected(mut stage, marks.delimiters, record.len)
+    stage.is_marked = true
 }
 
 fn typed_record(record: [u8], mut stage: TypedStage, mut sink: CastSink) -> Outcome {
     sink.row.clear()
+    sink.is_skipped = false
     sink.is_plain = stage.is_marked
     if stage.is_marked { return project_spans(record, stage, mut sink) }
     if stage.is_csv_input { return typed_csv_record(record, mut stage, mut sink) }

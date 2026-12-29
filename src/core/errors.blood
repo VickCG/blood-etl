@@ -5,3 +5,8 @@ pub struct Conflict {}
 
 @derive(Copy)
 pub struct InvalidPlan {}
+
+pub struct Refused {
+    pub code: str
+    pub partition: u64
+}

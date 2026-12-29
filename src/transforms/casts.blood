@@ -9,6 +9,7 @@ pub struct CastSink {
     pub row: std.bytes.Bytes
     pub number: std.json.Doc
     pub is_plain: bool
+    pub is_skipped: bool
 }
 
 @derive(Copy)
@@ -33,7 +34,9 @@ fn cast_of(rule: Rule) -> Cast {
 }
 
 fn new_cast_sink() -> CastSink {
-    CastSink { row: std.bytes.Bytes.new(), number: std.json.Doc.new(), is_plain: false }
+    CastSink {
+        row: std.bytes.Bytes.new(), number: std.json.Doc.new(), is_plain: false, is_skipped: false
+    }
 }
 
 fn cast_number(number: std.json.DocNode, kind: str) -> Option<str> {
@@ -78,6 +81,7 @@ fn push_number(value: [u8], kind: str, mut sink: CastSink) -> bool {
 }
 
 fn push_text(value: [u8], mut sink: CastSink) {
+    if sink.is_skipped { return }
     if !sink.is_plain {
         std.json.push_str_bytes(mut sink.row, value)
         return
@@ -100,6 +104,7 @@ fn push_decimal(value: [u8], mut sink: CastSink) -> bool {
 }
 
 fn push_cased(value: [u8], cast: Cast, mut sink: CastSink) {
+    if sink.is_skipped { return }
     let text = std.text.from_utf8_lossy(value)
     let cased = if cast is .Upper { std.text.upper(text) } else { std.text.lower(text) }
     std.json.push_str(mut sink.row, cased)
@@ -150,4 +155,14 @@ test "boolean casts do not accept numeric truthiness" {
     let rule = Rule { kind: "boolean", casing: "keep", fallback: .None, equals: .None }
     assert cast_value("false", rule) == .Some("false")
     assert cast_value("0", rule) is .None
+}
+
+test "a skipped row validates values without encoding text" {
+    let sink = new_cast_sink()
+    sink.is_skipped = true
+    assert push_cast("kept out", .Text, mut sink)
+    assert push_cast("kept out", .Upper, mut sink)
+    assert sink.row.len() == 0
+    assert !push_cast("1.5", .Integer, mut sink)
+    assert !push_cast("yes", .Boolean, mut sink)
 }

@@ -1,0 +1,44 @@
+namespace etl
+
+fn parse_collection(raw: str) -> Collection fails { InvalidPlan } {
+    try {
+        build_collection(raw)?
+    } catch {
+        _ => { fail InvalidPlan {} }
+    }
+}
+
+fn build_collection(raw: str) -> Collection fails { std.json.Bad, InvalidPlan } {
+    let document = std.json.Doc.parse(raw)?
+    let root = document.root()
+    let .Some(listed) = root.get("partitions") else { fail InvalidPlan {} }
+    if !listed.is_array() || listed.len() == 0 || listed.len() > MAX_PARTITIONS {
+        fail InvalidPlan {}
+    }
+
+    let partitions: Vec<str> = []
+    for index in 0..listed.len() { partitions.push(require_name(listed.at(index))?) }
+    let spec = build_plan(raw)?
+    if spec.pipeline.plan.version != COMPILED_PLAN_VERSION { fail InvalidPlan {} }
+    Collection { spec: spec, partitions: partitions }
+}
+
+test "a collection lists partitions instead of one input" {
+    let columns = r#""columns":[{"field":"a","alias":"a","trim":false,"required":false}]"#
+    let rules = r#""rules":[{"kind":"string","casing":"keep","fallback":null,"equals":null}]"#
+    let plan = r#""version":2,"directory":"state","format":"csv","output":"jsonl""#
+    let empty = "\"plan\":{$plan,\"input\":\"\",$columns},\"header\":true,$rules"
+    let named = "\"plan\":{$plan,\"input\":\"a.csv\",$columns},\"header\":true,$rules"
+
+    let good: Option<Collection> = try parse_collection("{$empty,\"partitions\":[\"a\",\"b\"]}")
+    let single: Option<Collection> = try parse_collection("{$named,\"partitions\":[\"a\"]}")
+    let none: Option<Collection> = try parse_collection("{$empty,\"partitions\":[]}")
+    let as_run: Option<RunSpec> = try parse_plan("{$empty,\"partitions\":[\"a\"]}")
+    let inputless: Option<RunSpec> = try parse_plan("{$empty}")
+
+    assert good is .Some(collection) && collection.partitions.len() == 2
+    assert single is .None
+    assert none is .None
+    assert as_run is .None
+    assert inputless is .None
+}
