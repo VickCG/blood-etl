@@ -186,7 +186,7 @@ Adding a file made Blood read all 404,000,000 bytes to check their content, chec
 
 ## Benchmark on GitHub runners
 
-[The benchmark workflow](../.github/workflows/benchmark.yml) builds the checked out branch and a baseline branch, `dev` by default, and runs the workload suite with both on Ubuntu 24.04 and 26.04. Ubuntu 22.04 is left out because its runner lacks the Clang 16 that Blood needs. Push a branch named `bench/...` to start it, or use Run workflow on the Actions page. Each job puts its tables in the run summary and in annotations, and uploads them with a description of the machine. The `jsonl.zst` workload runs on the candidate only.
+[The benchmark workflow](../.github/workflows/benchmark.yml) builds the checked out branch and a baseline branch, `main` by default, and runs the workload suite with both on Ubuntu 24.04 and 26.04. Ubuntu 22.04 is left out because its runner lacks the Clang 16 that Blood needs. Push a branch named `bench/...` to start it, or use Run workflow on the Actions page. Each job puts its tables in the run summary and in annotations, and uploads them with a description of the machine. The `jsonl.zst` workload runs on the candidate only.
 
 Hosted runners are shared, so compare the two builds within one job. Do not compare MB/s between runners or with the tables above.
 
