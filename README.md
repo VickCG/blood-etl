@@ -165,8 +165,11 @@ The table covers this branch. Commands marked **dev** are newer than alpha.2.
 | `pg-load-columns FILE TABLE`, `sqlite-load-columns FILE DB TABLE` | Load JSONL into [table columns](docs/connectors.md#table-columns) |
 | `parquet FILE DIR` | Convert a JSONL file to Parquet |
 | `docx-export FILE DIR TABLE` **dev** | [Export a table of a Word document](docs/connectors.md#word-documents) to JSONL |
+| `bundle JOB`, `bundle-check JOB`, `bundle-preview JOB ROWS`, `bundle-status DIR` **dev** | [Publish a verifiable delivery of store records](docs/file-exchange.md) with quality, duplicate and change reports. Files only, no database |
 
 Exit codes: 0 success, 1 run failure, 2 invalid usage or plan, 3 completed with rejected rows.
+
+A backend or an assistant can drive `bundle` over MCP through the separate [TypeScript adapter](mcp/README.md). The executable does not depend on it.
 
 ## Checkpoints and recovery
 
@@ -249,6 +252,7 @@ examples/     Runnable plans and input files
 docs/         Contracts, connectors, recovery and the engineering guide
 experiments/  Raw benchmark and recovery results
 scripts/      Repository checks and release packaging
+mcp/          Optional MCP server over the command line, a separate TypeScript package
 site/         Landing page, a separate Blood package
 ```
 

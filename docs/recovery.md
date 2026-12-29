@@ -190,6 +190,20 @@ Run on the release build with [column selection](typed-pipelines.md#selecting-co
 
 The times are smaller than the uninterrupted run scaled by the input left, because a restarted run reads cached input. Checking a complete run, which reads every committed byte, took 0.013 s. Verification grows with committed output, so it costs more when the output is as large as the input.
 
+## File delivery, 2026-12-29
+
+Run on a release build with [file delivery](file-exchange.md), on an Ubuntu 24.04 x86-64 virtual machine.
+
+| Step, in order | State if interrupted here |
+| --- | --- |
+| Write the first checkpoint | No delivery file. A temporary file in `producer-state` at most |
+| Seal a candidate or rejected part, then replace the checkpoint | A part the checkpoint does not name. It is removed and written again |
+| Rebuild the sort and write duplicate, change and review parts | All of them are removed and rebuilt |
+| Write `quality.json`, `summary.json` and `parts.jsonl` | No manifest, so no delivery. They and their temporaries are replaced or removed |
+| Publish `manifest.json` | No manifest or a complete delivery |
+
+[delivery_recovery_test.py](../tests/delivery_recovery_test.py) publishes 3,202 rows with rejects, duplicates and a baseline, in several parts. It kills the process at every `fsync` and `renameat`, fails each of them with `EIO` and samples `ENOSPC` from `openat` and `write`. After each of the 187 interruptions either no manifest existed or the delivery matched the uninterrupted one, and the rerun produced the same bytes. The first run of this test found a metadata temporary that a resume left in `delivery`, where a reader would refuse it. It is now removed. Power loss is not covered.
+
 ## Not covered
 
 - Power loss and network filesystems. A process kill does not show that data survives a power cut.

@@ -78,6 +78,23 @@ directory/
 
 Consequences: a refresh costs a read of all history even when nothing changed. The format of `generation.json` is versioned and newer versions are refused. Modifying or removing history means a new directory. Revisit verification when a source can supply identifiers it guarantees.
 
+### Decision: file delivery is a command of its own with its own contract
+
+`bundle` publishes [a delivery](file-exchange.md) that a separate program verifies before it loads anything. The producer has no database access. It reuses the record reader, the durable writes and the field parsing of the pipelines, and has its own job, checkpoint and manifest.
+
+| Alternative | Why not |
+| --- | --- |
+| Extend the typed pipeline manifest | A completed pipeline checkpoint is private producer state. Its consumers would have to accept new members, and it cannot describe several streams, comparisons or quality |
+| Load the consumer's database from Blood ETL | The consumer owns permissions, review and publication. A second writer would need its credentials and its rules |
+| Return records through MCP or another RPC | Records would need a second encoding, limits and recovery. A file can be inspected, rejected, replayed or deleted |
+| One JSON array | A reader needs a streaming parser and nothing can be verified or resumed in pieces |
+| Keep every key in memory for duplicates and comparison | Memory would grow with the snapshot. An external sort and merge costs temporary disk and stays flat |
+| Store a resumable position inside the sort | Sorting and comparing are rebuilt from the committed candidates, which is simpler and has one checkpoint format |
+
+Irreversible once a consumer stores deliveries: contract version 1, the meaning of the classifications and reason codes, UTF-8 JSONL parts with SHA-256, and the manifest published last. Consequences: a delivery costs a second copy of the records plus temporary sort space, the reader must verify before it trusts, and incompatible changes need a new major version.
+
+The MCP adapter is a separate TypeScript package that starts this executable. It was preferred over an MCP server inside the Blood binary so that the engine stays usable alone and follows the official SDK. It holds no record stream, no database access and no publication right.
+
 ## 2. Blood code conventions
 
 1. Pin a known working compiler and dependency resolutions. Record the exact build platform. Isolate toolchain upgrades in a separate change with recovery compatibility tests.

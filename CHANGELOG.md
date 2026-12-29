@@ -6,6 +6,8 @@ Notable changes to this project.
 
 ### Added
 
+- `bundle JOB` publishes an immutable delivery of store records: candidates, rejects, duplicates, changes against a previous snapshot, review cases, a quality report and a manifest written last. `bundle-check`, `bundle-preview` and `bundle-status` inspect a job without publishing. See [file delivery](docs/file-exchange.md).
+- An optional [MCP server](mcp/README.md) runs registered delivery jobs over stdio.
 - `source_columns` reads selected columns from a wider CSV file.
 - `docx-export FILE DIR TABLE` writes a table of a Word `.docx` file to JSONL, and refuses tables it cannot read without losing or guessing a value.
 - A version 3 job checks its PostgreSQL table before transforming the source and reports every mismatch as `E_SCHEMA`. `check PLAN` runs that check alone.
