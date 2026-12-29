@@ -27,6 +27,7 @@ python3 tests/pipeline_test.py ./blood-etl
 python3 tests/typed_test.py ./blood-etl
 python3 tests/pending_export_test.py ./blood-etl
 python3 tests/first_checkpoint_test.py ./blood-etl
+python3 tests/refusal_test.py ./blood-etl
 ```
 
 | Test | Also needs |
@@ -45,6 +46,15 @@ For documentation changes run `python3 scripts/check_docs.py` and `git diff --ch
 3. Use the pinned compiler and run the checks above. Include any failing seed or replay command. Label examples that do not run yet as proposals.
 4. Update interface documentation and the changelog for user-visible changes. Record a short architecture decision for changes to cursor semantics, persistence, delivery guarantees, dependency model or supported platforms.
 5. Report suspected security problems as described in [SECURITY.md](SECURITY.md). Keep sensitive details out of public issues.
+
+## Releases
+
+1. Move the changelog entries under the new version and write `docs/releases/vVERSION.md`.
+2. Push a `release/vVERSION` branch. The Release workflow builds the archive and qualifies that executable without publishing it.
+3. Merge to `main`, then push the tag `vVERSION` on the merged commit. The same workflow runs again and publishes a pre-release only if every job passes.
+4. Download the published archive, verify its checksum and run `scripts/smoke_release.sh` on it.
+
+To package by hand, run `scripts/package_release.sh VERSION BINARY OUTPUT_DIR` with a clean release build.
 
 ## Local documentation checks
 

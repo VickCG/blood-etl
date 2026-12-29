@@ -40,3 +40,4 @@ jobs:
       - run: python3 tests/decimal_test.py ./blood-etl
       - run: python3 tests/streams_sqlite_test.py ./blood-etl
       - run: python3 tests/compression_test.py ./blood-etl
+      - run: python3 tests/refusal_test.py ./blood-etl

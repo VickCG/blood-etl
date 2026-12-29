@@ -1,6 +1,6 @@
 # Speed comparison with DuckDB and Sling
 
-Measured on 2026-12-28. blood-etl was slower than DuckDB in every case, by 2 to 5 times, and used less than a tenth of its memory. Every counted run produced the expected rows. These results do not support calling blood-etl high performance.
+Measured on 2026-12-28 on a build of commit 58efbc2, which is older than `v0.1.0-alpha.1`. The released executable was not measured again. blood-etl was slower than DuckDB in every case, by 2 to 5 times, and used less than a tenth of its memory. Every counted run produced the expected rows. These results do not support calling blood-etl high performance.
 
 ## Results
 

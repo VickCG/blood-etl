@@ -1,6 +1,6 @@
 # Engineering guide for the Blood ETL CLI
 
-Proposed v0.1 design. Target Linux x86-64, one local process, one writer, a finite immutable input and a local output directory. PostgreSQL reads initially use a frozen test snapshot. The project has no verified release yet.
+Proposed v0.1 design. Target Linux x86-64, one local process, one writer, a finite immutable input and a local output directory. PostgreSQL reads initially use a frozen test snapshot. The first release is the alpha `v0.1.0-alpha.1`.
 
 ## 1. Architecture and ownership
 
@@ -71,7 +71,7 @@ Cancellation stops new reads and finishes or aborts the current batch at a safe 
 | Public interface | Golden tests for config, JSON, stdout/stderr separation, exit codes and prior supported state fixtures. Reject newer unknown state versions without mutation |
 | Performance | Fixed input seed and schema, same hardware and compression, cold and warm runs, peak RSS including children, cgroup peak, wall time, throughput and temporary disk. Retain raw results |
 
-A process kill tests process failure. Power-loss claims require separate filesystem or VM fault tests. For release qualification, run 30 seeded interruptions and a 2 GiB input under 512 MiB memory, one CPU and no swap. These are planned checks.
+A process kill tests process failure. Power-loss claims require separate filesystem or VM fault tests. For release qualification, run 30 seeded interruptions and a 2 GiB input under 512 MiB memory, one CPU and no swap. The Release workflow runs this and the disk-full test on the executable it is about to publish.
 
 ## 5. Public interface
 

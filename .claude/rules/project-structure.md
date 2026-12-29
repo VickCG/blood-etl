@@ -19,7 +19,7 @@ Apply when adding, moving, naming or splitting any file. `python3 scripts/check_
 | examples | One directory per runnable example, with its plan and input |
 | docs | User contracts and the engineering guide |
 | experiments | Probes. Product code never imports them |
-| scripts | Repository checks and their tests |
+| scripts | Repository checks, their tests and release packaging |
 
 The repository root holds only the package manifest and project documents. Do not add source, test or data files there.
 
