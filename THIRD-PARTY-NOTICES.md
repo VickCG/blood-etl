@@ -1,6 +1,6 @@
 # Third-party notices
 
-The blood-etl executable contains compiled code from the [Blood](https://github.com/anomalyco/blood) 0.0.25 runtime, standard library and its `csv`, `yaml` and `bsqlite` packages. `bsqlite` is Blood's own implementation of the SQLite file format and contains no SQLite source code. The executable links to glibc dynamically and does not include it.
+The blood-etl executable contains compiled code from the [Blood](https://github.com/anomalyco/blood) 0.0.25 runtime, standard library and its `csv`, `yaml`, `bsqlite`, `xml` and `zip` packages. `bsqlite` is Blood's own implementation of the SQLite file format and contains no SQLite source code. The executable links to glibc dynamically and does not include it.
 
 `psql` and the DuckDB CLI are separate programs that are not distributed with blood-etl.
 

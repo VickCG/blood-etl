@@ -1,0 +1,83 @@
+namespace etl
+
+const MAX_DOCX_STYLES: u64 = 4096
+const MAX_STYLE_CHAIN: u64 = 16
+
+pub struct StyleRule {
+    pub numbering: str
+    pub parent: str
+}
+
+pub struct StyleScan {
+    pub rules: Map<str, StyleRule>
+    pub id: str
+    pub rule: StyleRule
+}
+
+fn blank_style() -> StyleRule {
+    StyleRule { numbering: "", parent: "" }
+}
+
+fn read_style_rules(part: [u8], wanted: u64) -> Map<str, StyleRule>
+    fails { std.Malformed, DocxRefused } {
+    let cursor = new_xml_cursor()
+    let table = new_table_scan(wanted)
+    let styles = StyleScan { rules: std.Map.new(), id: "", rule: blank_style() }
+    while pull_token(part, mut cursor, table)? is .Some(token) {
+        apply_style_token(token, cursor.scanner.buffer(), mut styles)?
+        if styles.rules.len() > MAX_DOCX_STYLES { fail refuse_table(table, "E_DOCX_TOO_LARGE") }
+    }
+    styles.rules.clone()
+}
+
+fn apply_style_token(token: xml.Token, buffer: [u8], mut styles: StyleScan)
+    fails { std.Malformed } {
+    if !(token.kind is .StartTag || token.kind is .EmptyTag || token.kind is .EndTag) { return }
+    let name = std.bytes.to_str(token.qualified(buffer))?
+    if token.kind is .EndTag {
+        if name == "w:style" { keep_style(mut styles) }
+        return
+    }
+    match name {
+        "w:style" => {
+            styles.id = read_attribute(token, buffer, "w:styleId")?
+            styles.rule = blank_style()
+        },
+        "w:numId" => styles.rule.numbering = read_attribute(token, buffer, "w:val")?,
+        "w:basedOn" => styles.rule.parent = read_attribute(token, buffer, "w:val")?,
+        _ => {},
+    }
+}
+
+fn keep_style(mut styles: StyleScan) {
+    if styles.id == "" { return }
+    styles.rules.put(styles.id.clone(), styles.rule.clone())
+    styles.id = ""
+}
+
+fn is_numbered_style(rules: Map<str, StyleRule>, id: str) -> bool {
+    let current = id.clone()
+    for step in 0..MAX_STYLE_CHAIN {
+        let .Some(rule) = rules.get_cloned_str(current) else { return false }
+        if rule.numbering != "" { return rule.numbering != "0" }
+        current = rule.parent.clone()
+    }
+    false
+}
+
+priv fn sample_rules() -> Map<str, StyleRule> fails { std.Malformed, DocxRefused } {
+    let listed = "<w:style w:styleId=\"Listed\"><w:pPr><w:numId w:val=\"2\"/></w:pPr></w:style>"
+    let child = "<w:style w:styleId=\"Child\"><w:basedOn w:val=\"Listed\"/></w:style>"
+    let cleared = "<w:style w:styleId=\"Cleared\"><w:basedOn w:val=\"Listed\"/>"
+    let off = "<w:pPr><w:numId w:val=\"0\"/></w:pPr></w:style>"
+    let part = std.bytes.of_str("<w:styles>$listed$child$cleared$off</w:styles>")
+    read_style_rules(part.view_of(), 1)?
+}
+
+test "numbering is inherited from a parent style unless a style turns it off" {
+    let rules = sample_rules()?
+    assert is_numbered_style(rules, "Listed")
+    assert is_numbered_style(rules, "Child")
+    assert !is_numbered_style(rules, "Cleared")
+    assert !is_numbered_style(rules, "Unknown")
+}

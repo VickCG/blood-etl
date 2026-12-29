@@ -78,6 +78,7 @@ Null, empty string, zero and a missing field stay distinct. See [typed pipelines
 | SQLite | nothing, it is built in | `sqlite-load`, `sqlite-load-columns`, `sqlite-export` |
 | PostgreSQL | `psql` (tested with 16) | `pg-load`, `pg-load-columns`, `pg-export` |
 | Parquet | DuckDB CLI (tested with 1.4.3) | `parquet` |
+| Tables in Word `.docx` files, in the development build | nothing, it is built in | `docx-export` |
 
 A [version 3 plan](docs/unified-pipeline.md) runs one CSV or JSONL file into a PostgreSQL or SQLite table with a single `run` command. Limits and recovery are described in [connectors](docs/connectors.md).
 
@@ -95,6 +96,7 @@ A [version 3 plan](docs/unified-pipeline.md) runs one CSV or JSONL file into a P
 | `pg-load FILE TABLE`, `pg-export TABLE DIR` | Transfer to and from PostgreSQL |
 | `pg-load-columns FILE TABLE`, `sqlite-load-columns FILE DB TABLE` | Load JSONL into [table columns](docs/connectors.md#table-columns) |
 | `parquet FILE DIR` | Convert a JSONL file to Parquet |
+| `docx-export FILE DIR TABLE` | [Export a table of a Word document](docs/connectors.md#word-documents) to JSONL |
 
 Exit codes: 0 success, 1 run failure, 2 invalid usage or plan, 3 completed with rejected rows.
 

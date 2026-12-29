@@ -7,6 +7,7 @@ Notable changes to this project.
 ### Added
 
 - `source_columns` reads selected columns from a wider CSV file.
+- `docx-export FILE DIR TABLE` writes a table of a Word `.docx` file to JSONL, and refuses tables it cannot read without losing or guessing a value.
 - `preview PLAN` prints a bounded sample of output rows and reject codes without writing anything.
 - `run PLAN --progress` reports processed and committed bytes on standard error.
 - `refresh PLAN` adds new partition files to a published collection without transforming the earlier ones again. Changed, removed, reordered or duplicate partitions are refused.

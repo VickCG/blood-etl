@@ -81,6 +81,7 @@ fn run_usage() -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("Connectors: pg-export TABLE DIR | pg-load FILE TABLE | parquet FILE DIR")
     std.sys.Stdio.eprintln("SQLite: sqlite-export DB DIR | sqlite-load FILE DB")
     std.sys.Stdio.eprintln("Table columns: pg-load-columns FILE TABLE | sqlite-load-columns FILE DB TABLE")
+    std.sys.Stdio.eprintln("Word tables: docx-export FILE DIR TABLE")
     std.sys.Stdio.eprintln("Usage: blood-etl validate PLAN | preview PLAN | run PLAN [--progress]")
     std.sys.Stdio.eprintln("       blood-etl refresh PLAN [--progress] | inspect DIR | run INPUT.jsonl DIR")
     EXIT_USAGE

@@ -1,0 +1,308 @@
+namespace etl
+
+const MAX_DOCX_DEPTH: u64 = 256
+const MAX_DOCX_COLUMNS: u64 = 512
+const XML_CHUNK_BYTES: u64 = 65_536
+
+pub struct XmlCursor {
+    pub scanner: xml.Scanner
+    pub fed: u64
+    pub is_finished: bool
+}
+
+pub struct TableScan {
+    pub wanted: u64
+    pub tables: u64
+    pub row: u64
+    pub cells: Vec<str>
+    pub open_names: Vec<u32>
+    pub table_depth: u64
+    pub floating_depth: u64
+    pub tab_stops_depth: u64
+    pub is_closed: bool
+    pub is_selected: bool
+    pub is_text: bool
+    pub paragraphs: u64
+    pub row_bytes: u64
+    pub cell: std.bytes.Bytes
+    pub styles: Map<str, StyleRule>
+}
+
+fn new_xml_cursor() -> XmlCursor {
+    XmlCursor { scanner: xml.Scanner.new(), fed: 0, is_finished: false }
+}
+
+fn new_table_scan(wanted: u64) -> TableScan {
+    TableScan {
+        wanted: wanted, tables: 0, row: 0, cells: [], open_names: [], table_depth: 0,
+        floating_depth: 0, tab_stops_depth: 0, is_closed: false, is_selected: false,
+        is_text: false, paragraphs: 0, row_bytes: 0, cell: std.bytes.Bytes.new(),
+        styles: std.Map.new()
+    }
+}
+
+fn refuse_table(scan: TableScan, code: str) -> DocxRefused {
+    DocxRefused { code: code.clone(), table: scan.wanted, row: scan.row }
+}
+
+fn next_table_row(part: [u8], mut cursor: XmlCursor, mut scan: TableScan) -> bool
+    fails { std.Malformed, DocxRefused } {
+    while pull_token(part, mut cursor, scan)? is .Some(token) {
+        if apply_token(token, cursor.scanner.buffer(), mut scan)? { return true }
+    }
+    if !scan.is_closed || !scan.open_names.is_empty() { fail refuse_table(scan, "E_DOCX_FILE") }
+    false
+}
+
+fn pull_token(part: [u8], mut cursor: XmlCursor, scan: TableScan) -> Option<xml.Token>
+    fails { DocxRefused } {
+    try {
+        scan_token(part, mut cursor)?
+    } catch {
+        _ => { fail refuse_table(scan, "E_DOCX_FILE") }
+    }
+}
+
+fn scan_token(part: [u8], mut cursor: XmlCursor) -> Option<xml.Token> fails { xml.Error } {
+    loop {
+        match cursor.scanner.next()? {
+            .Token { token } => return .Some(token),
+            .NeedMore => feed_scanner(part, mut cursor),
+            .Eof => return .None,
+        }
+    }
+}
+
+fn feed_scanner(part: [u8], mut cursor: XmlCursor) {
+    if cursor.fed >= part.len {
+        cursor.scanner.finish()
+        cursor.is_finished = true
+        return
+    }
+    let until = std.num.min(cursor.fed + XML_CHUNK_BYTES, part.len)
+    cursor.scanner.push(part[cursor.fed..until])
+    cursor.fed = until
+}
+
+fn apply_token(token: xml.Token, buffer: [u8], mut scan: TableScan) -> bool
+    fails { std.Malformed, DocxRefused } {
+    if token.kind is .Text || token.kind is .Cdata {
+        append_text(token, buffer, mut scan)?
+        return false
+    }
+    if token.kind is .Declaration { fail refuse_table(scan, "E_DOCX_FILE") }
+    if token.kind is .Comment || token.kind is .Pi { return false }
+
+    let name = std.bytes.to_str(token.qualified(buffer))?
+    if token.kind is .EndTag {
+        close_name(name, mut scan)?
+        return end_element(name, mut scan)
+    }
+    if token.kind is .StartTag {
+        open_name(name, mut scan)?
+        start_element(name, read_attribute(token, buffer, "w:val")?, mut scan)?
+        return false
+    }
+    start_element(name, read_attribute(token, buffer, "w:val")?, mut scan)?
+    end_element(name, mut scan)
+}
+
+fn read_attribute(token: xml.Token, buffer: [u8], name: str) -> str fails { std.Malformed } {
+    let .Some(attribute) = token.attr_qualified(buffer, name) else { return "" }
+    std.bytes.to_str(attribute.raw_value(buffer))?
+}
+
+fn hash_name(name: str) -> u32 {
+    std.hash.crc32(std.bytes.of_str(name).view_of())
+}
+
+fn open_name(name: str, mut scan: TableScan) fails { DocxRefused } {
+    let is_root = name == "w:document" || name == "w:styles"
+    if scan.open_names.is_empty() && (!is_root || scan.is_closed) {
+        fail refuse_table(scan, "E_DOCX_FILE")
+    }
+    if scan.open_names.len() >= MAX_DOCX_DEPTH { fail refuse_table(scan, "E_DOCX_TOO_LARGE") }
+    scan.open_names.push(hash_name(name))
+}
+
+fn close_name(name: str, mut scan: TableScan) fails { DocxRefused } {
+    if scan.open_names.is_empty() { fail refuse_table(scan, "E_DOCX_FILE") }
+    let open = scan.open_names.pop() ?? 0
+    if open != hash_name(name) { fail refuse_table(scan, "E_DOCX_FILE") }
+    scan.is_closed = scan.open_names.is_empty()
+}
+
+fn is_floating(name: str) -> bool {
+    name == "w:drawing" || name == "w:pict" || name == "w:object" || name == "mc:AlternateContent"
+}
+
+fn refusal_code(name: str) -> str {
+    match name {
+        "w:vMerge" | "w:hMerge" => "E_DOCX_MERGED",
+        "w:ins" | "w:del" | "w:moveFrom" | "w:moveTo" => "E_DOCX_TRACKED",
+        "w:cellIns" | "w:cellDel" | "w:cellMerge" => "E_DOCX_TRACKED",
+        "w:sym" | "w:altChunk" | "w:subDoc" | "w:contentPart" => "E_DOCX_CONTENT",
+        "w:showingPlcHdr" | "w:checkBox" | "w:ddList" => "E_DOCX_CONTENT",
+        "w:txbxContent" | "m:oMath" | "m:oMathPara" => "E_DOCX_CONTENT",
+        _ => if is_floating(name) { "E_DOCX_CONTENT" } else { "" },
+    }
+}
+
+fn check_supported(name: str, value: str, scan: TableScan) fails { DocxRefused } {
+    if name == "w:gridSpan" && value != "1" { fail refuse_table(scan, "E_DOCX_MERGED") }
+    if name == "w:numId" && value != "0" { fail refuse_table(scan, "E_DOCX_CONTENT") }
+    if name == "w:pStyle" && is_numbered_style(scan.styles, value) {
+        fail refuse_table(scan, "E_DOCX_CONTENT")
+    }
+    let code = refusal_code(name)
+    if code != "" { fail refuse_table(scan, code) }
+}
+
+fn start_element(name: str, value: str, mut scan: TableScan) fails { DocxRefused } {
+    if scan.table_depth == 0 && is_floating(name) { scan.floating_depth += 1 }
+    if scan.floating_depth > 0 { return }
+    if name == "w:tbl" {
+        enter_table(mut scan)?
+        return
+    }
+    if !scan.is_selected { return }
+    check_supported(name, value, scan)?
+
+    match name {
+        "w:tr" => start_row(mut scan),
+        "w:tc" => start_cell(mut scan)?,
+        "w:p" => start_paragraph(mut scan)?,
+        "w:t" => scan.is_text = true,
+        "w:tabs" => scan.tab_stops_depth += 1,
+        "w:tab" | "w:ptab" => if scan.tab_stops_depth == 0 { append_cell_text("\t", mut scan)? },
+        "w:br" | "w:cr" => append_cell_text("\n", mut scan)?,
+        "w:noBreakHyphen" => append_cell_text("-", mut scan)?,
+        _ => {},
+    }
+}
+
+fn enter_table(mut scan: TableScan) fails { DocxRefused } {
+    if scan.table_depth > 0 && scan.is_selected { fail refuse_table(scan, "E_DOCX_NESTED") }
+    if scan.table_depth == 0 {
+        scan.tables += 1
+        scan.is_selected = scan.tables == scan.wanted
+    }
+    scan.table_depth += 1
+}
+
+fn start_row(mut scan: TableScan) {
+    scan.row += 1
+    scan.cells.clear()
+    scan.row_bytes = 0
+}
+
+fn start_cell(mut scan: TableScan) fails { DocxRefused } {
+    if scan.cells.len() >= MAX_DOCX_COLUMNS { fail refuse_table(scan, "E_DOCX_TOO_LARGE") }
+    scan.cell.clear()
+    scan.paragraphs = 0
+}
+
+fn start_paragraph(mut scan: TableScan) fails { DocxRefused } {
+    if scan.paragraphs > 0 { append_cell_text("\n", mut scan)? }
+    scan.paragraphs += 1
+}
+
+fn append_cell_text(text: str, mut scan: TableScan) fails { DocxRefused } {
+    scan.row_bytes += text.len()
+    if scan.row_bytes > MAX_RECORD_BYTES { fail refuse_table(scan, "E_DOCX_TOO_LARGE") }
+    scan.cell.push_str(text)
+}
+
+fn append_text(token: xml.Token, buffer: [u8], mut scan: TableScan)
+    fails { std.Malformed, DocxRefused } {
+    if !scan.is_text { return }
+    let raw = token.content(buffer)
+    if token.kind is .Cdata { return append_cell_text(std.bytes.to_str(raw)?, mut scan)? }
+    append_cell_text(xml.decode(raw), mut scan)?
+}
+
+fn end_element(name: str, mut scan: TableScan) -> bool {
+    if scan.floating_depth > 0 {
+        if scan.table_depth == 0 && is_floating(name) { scan.floating_depth -= 1 }
+        return false
+    }
+    if name == "w:tbl" {
+        leave_table(mut scan)
+        return false
+    }
+    if !scan.is_selected { return false }
+
+    if name == "w:t" { scan.is_text = false }
+    if name == "w:tabs" { scan.tab_stops_depth -= 1 }
+    if name == "w:tc" { scan.cells.push(std.text.from_utf8_lossy(scan.cell.view_of())) }
+    name == "w:tr"
+}
+
+fn leave_table(mut scan: TableScan) {
+    scan.table_depth -= 1
+    if scan.table_depth == 0 { scan.is_selected = false }
+}
+
+priv fn read_sample(body: str, wanted: u64) -> Vec<str> fails { std.Malformed, DocxRefused } {
+    let part = std.bytes.of_str("<w:document><w:body>$body</w:body></w:document>")
+    let cursor = new_xml_cursor()
+    let scan = new_table_scan(wanted)
+    let rows: Vec<str> = []
+    while next_table_row(part.view_of(), mut cursor, mut scan)? {
+        rows.push(std.json.encode(scan.cells))
+    }
+    rows
+}
+
+priv fn encode_cell(text: str) -> str {
+    let cells: Vec<str> = [text.clone()]
+    std.json.encode(cells)
+}
+
+priv fn refusal_of(body: str) -> str {
+    try {
+        let _ = read_sample(body, 1)?
+        ""
+    } catch {
+        DocxRefused { code, .. } => code
+        std.Malformed => "E_UTF8"
+    }
+}
+
+priv fn sample_cell(content: str) -> str {
+    "<w:tbl><w:tr><w:tc>$content</w:tc></w:tr></w:tbl>"
+}
+
+test "cells keep text runs, entities, breaks and tabs but not tab stops" {
+    let paragraph = "<w:p><w:pPr><w:tabs><w:tab w:val=\"left\"/></w:tabs></w:pPr>"
+    let runs = "<w:r><w:t>a &amp; </w:t></w:r><w:r><w:t>b</w:t><w:tab/><w:t>c</w:t></w:r></w:p>"
+    let rows = read_sample(sample_cell("$paragraph$runs<w:p/>"), 1)?
+    assert rows.len() == 1
+    assert rows[0] == encode_cell("a & b\tc\n")
+}
+
+test "only top level tables are counted and the chosen one is read" {
+    let first = sample_cell("<w:p><w:r><w:t>first</w:t></w:r></w:p>")
+    let second = sample_cell("<w:p><w:r><w:t>second</w:t></w:r></w:p>")
+    let boxed = "<w:p><w:r><w:drawing>$first</w:drawing></w:r></w:p>"
+    let rows = read_sample("$boxed$first$second", 2)?
+    assert rows.len() == 1
+    assert rows[0] == encode_cell("second")
+}
+
+test "content that would lose or change a value is refused" {
+    let merged = sample_cell("<w:tcPr><w:vMerge/></w:tcPr><w:p/>")
+    let tracked = sample_cell("<w:p><w:del><w:r><w:delText>old</w:delText></w:r></w:del></w:p>")
+    let numbered = sample_cell("<w:p><w:pPr><w:numId w:val=\"3\"/></w:pPr></w:p>")
+    let pictured = sample_cell("<w:p><w:r><w:drawing/></w:r></w:p>")
+    assert refusal_of(merged) == "E_DOCX_MERGED"
+    assert refusal_of(tracked) == "E_DOCX_TRACKED"
+    assert refusal_of(numbered) == "E_DOCX_CONTENT"
+    assert refusal_of(pictured) == "E_DOCX_CONTENT"
+    assert refusal_of(sample_cell(sample_cell("<w:p/>"))) == "E_DOCX_NESTED"
+}
+
+test "cut or mismatched markup is refused" {
+    assert refusal_of("<w:tbl><w:tr>") == "E_DOCX_FILE"
+    assert refusal_of("<w:tbl></w:tr></w:tbl>") == "E_DOCX_FILE"
+}
