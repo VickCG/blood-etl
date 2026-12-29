@@ -16,7 +16,7 @@ def check(root):
     if not claude.is_file() or claude.read_text(encoding="utf-8").strip() != "@AGENTS.md":
         yield "CLAUDE.md must import @AGENTS.md as its only instruction"
     for doc in root.rglob("*.md"):
-        if ".git" in doc.parts:
+        if ".git" in doc.parts or "node_modules" in doc.parts:
             continue
         for link in re.findall(r"\]\(([^)]+)\)", doc.read_text(encoding="utf-8")):
             target = link.split("#", 1)[0]
