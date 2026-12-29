@@ -137,9 +137,20 @@ jobs:
           sleep 3
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
       - name: 30 interruptions on 2 GiB, one CPU, 512 MiB, no swap
-        run: python3 tests/recovery_test.py ./blood-etl --work "$RUNNER_TEMP" --report recovery.json
+        shell: bash
+        run: python3 tests/recovery_test.py ./blood-etl --work "$RUNNER_TEMP" --report recovery.json | tee recovery.log
       - name: Out of disk space
-        run: python3 tests/disk_full_test.py ./blood-etl --work "$RUNNER_TEMP" --report disk-full.json
+        shell: bash
+        run: python3 tests/disk_full_test.py ./blood-etl --work "$RUNNER_TEMP" --report disk-full.json | tee disk-full.log
+      - name: Publish the results as annotations
+        if: always()
+        run: |
+          annotate() {
+            echo "::notice title=$1::$(grep -E "$2" "$3" | cut -c1-400 | sed ':a;N;$!ba;s/\n/%0A/g')"
+          }
+          echo "::notice title=binary::$(sha256sum blood-etl | cut -d' ' -f1)"
+          annotate recovery '^(first checkpoint|baseline|\{"uninterrupted|PASS|FAIL)' recovery.log
+          annotate disk-full '^(injected_phase|full_disk_phase|SKIP|PASS|FAIL)' disk-full.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

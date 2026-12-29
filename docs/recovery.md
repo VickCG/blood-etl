@@ -38,6 +38,24 @@ All 30 interruptions recovered and the output matched. The first-checkpoint case
 
 The combined attempt time includes work redone after each kill and strace overhead on 16 attempts, so it is not a clean measure of restart cost. Elapsed times vary widely on this shared VM. A restart reads every committed part again before continuing.
 
+## Release v0.1.0-alpha.1
+
+Run on 2026-12-29 on the candidate built from the release branch, Blood 0.0.25 release build, on a new Ubuntu 24.04 x86-64 virtual machine with kernel 6.8.0-155 and 2 vCPUs, seed 20261228. Binary SHA-256 `fcfc606f2bce5cd0f8483eee08fa4546951a4ab61ab7d1f39353081f8f3921d2`. The [raw report](../experiments/recovery/v0.1.0-alpha.1-recovery.json) holds every attempt.
+
+All 30 interruptions recovered and every output file matched the uninterrupted run and the independent reference. The first-checkpoint case also recovered.
+
+| Measure | Value |
+| --- | --- |
+| Input | 2,147,483,688 bytes, 506,094 rows |
+| Rows emitted, rejected, filtered | 459,033, 32,128, 14,933 |
+| Parts | 337, the last kill left 300 committed |
+| Uninterrupted run | 30.7 s |
+| Process start to first new commit, attempts without strace | minimum 0.11 s, median 0.15 s, maximum 0.23 s |
+| Peak process RSS | 6,912 KiB |
+| Output directory at its largest | 322,271,777 bytes |
+
+The Release workflow repeats this test and the disk-full test on the executable it publishes and records the results, with that executable's SHA-256, as annotations on the run.
+
 ## Fixed: first checkpoint
 
 The first run of this experiment, on commit d90b471, found that a run killed before its first manifest was renamed into place could not resume. The temporary file made the directory look used, so every later run exited 1. The legacy runner, configured pipelines and connector export shared the rule. All three now treat a directory holding only temporary files of their own state file as new. [first_checkpoint_test.py](../tests/first_checkpoint_test.py) failed for all three before the change and passes after it.
