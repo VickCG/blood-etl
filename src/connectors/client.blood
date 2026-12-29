@@ -1,9 +1,6 @@
 namespace etl
 
-const PSQL_CONNECTION_FAILURE: u8 = 2
 const CONNECTOR_TIMEOUT_NS: u64 = 300_000_000_000
-const MAX_CONNECTION_RETRIES: u64 = 3
-const INITIAL_BACKOFF_NS: i64 = 250_000_000
 
 fn check_table(table: str) fails { InvalidConnector } {
     if !is_identifier(table) { fail InvalidConnector {} }
@@ -17,18 +14,9 @@ fn connector_command(program: str, arguments: Vec<str>, output: std.sys.Stream) 
 }
 
 fn run_client(command: std.sys.Command)
-    needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError, ConnectorFailure } {
-    let retries: u64 = 0
-    let delay_ns = INITIAL_BACKOFF_NS
-    loop {
-        let result = std.sys.Process.run_status(command)?
-        if result.timed_out { fail ConnectorFailure {} }
-        if result.status is .Code { code } && code == 0 { return }
-        if command.program != "psql" || retries >= MAX_CONNECTION_RETRIES { fail ConnectorFailure {} }
-        if result.status is .Code { code } && code == PSQL_CONNECTION_FAILURE {
-            std.sys.Clock.sleep(std.time.Duration { ns: delay_ns })
-            retries += 1
-            delay_ns *= 2
-        } else { fail ConnectorFailure {} }
-    }
+    needs { std.sys.Process } fails { std.sys.IoError, ConnectorFailure } {
+    let result = std.sys.Process.run_status(command)?
+    if result.timed_out { fail ConnectorFailure {} }
+    if result.status is .Code { code } && code == 0 { return }
+    fail ConnectorFailure {}
 }

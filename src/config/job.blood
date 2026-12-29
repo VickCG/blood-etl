@@ -2,7 +2,6 @@ namespace etl
 
 const JOB_VERSION: u64 = 3
 const COMPILED_PLAN_VERSION: u64 = 2
-const KEY_COLUMN: str = "id"
 
 struct SourceSpec {
     pub format: str

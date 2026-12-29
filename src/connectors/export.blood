@@ -19,7 +19,7 @@ fn remove_pending_exports(directory: str) needs { std.sys.Fs } fails { std.sys.I
 }
 
 fn export_rows(command: str, source: str, directory: str) -> str
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio }
+    needs { PostgresAccess, std.sys.Process }
     fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
     let lock = std.sys.Fs.open(directory, .Read)?
     defer std.sys.Fs.close_quiet(move lock)
@@ -31,15 +31,14 @@ fn export_rows(command: str, source: str, directory: str) -> str
 
     let pending = "$directory/$PENDING_EXPORT_PREFIX${std.sys.Process.pid()}"
     errdefer discard_pending(pending)
-    let totals = "$pending$TOTALS_SUFFIX"
-    errdefer discard_pending(totals)
-    if is_postgres {
-        run_client(postgres_snapshot(source, state.last_id, pending))?
+    let sent: Option<u64> = if is_postgres {
+        .Some(export_postgres(source, state.last_id, pending)?)
     } else {
         sqlite_snapshot(source, state.last_id, pending)?
+        .None
     }
     let delta = scan_transfer(pending, state.last_id)?
-    if is_postgres { verify_snapshot(pending, delta)? }
+    if sent is .Some(rows) && rows != delta.rows { fail ConnectorFailure {} }
     if delta.rows == 0 {
         std.sys.Fs.remove(pending)?
         return std.json.encode(state)

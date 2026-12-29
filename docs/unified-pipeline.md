@@ -92,15 +92,46 @@ Transformed parts, their manifest and rejects are in `state/staged`. A crash bet
 - Rejected and filtered rows are not loaded. Rows loaded before a later failure stay.
 - A source whose ids are not sorted fails. Sort it first.
 - `state` needs disk for the whole transformed output.
-- One client start per part. A part is about 16 MiB of output, so this needs measuring on large inputs.
+- One connection and one transaction per part. A part is about 16 MiB of output.
 - With a CSV header, the source must still contain exactly the listed fields.
+
+## Check before loading
+
+With a PostgreSQL target, a run reads the table definition before it transforms anything. It does so while no part has been loaded yet. A mismatch prints one `E_SCHEMA` line per problem with the table and column, and exits 1 without staging a row.
+
+| Refused | Why the load would fail |
+| --- | --- |
+| Missing table or column | Nothing to write to. Tables are looked up in schema `public` |
+| `id` without a primary key or unique constraint of its own | The upsert cannot match rows |
+| Generated column or `GENERATED ALWAYS` identity | It cannot be written |
+| Plan type that does not match the column | `string` needs a text-like column, `integer`, `float` and `decimal` need `smallint`, `integer`, `bigint`, `real`, `double precision` or `numeric`, `boolean` needs `boolean`. `json` and `jsonb` take any of them |
+| Required column that the plan omits | It is `NOT NULL` without a default. Not checked when the table has a trigger, which may fill it |
+
+The check does not try the data. Lengths, ranges, constraints and foreign keys are still enforced by the load.
+
+`blood-etl check PLAN` runs the same check for every stream and writes nothing. It prints `{"valid":true,"schema":true}`.
+
+## Reconcile after loading
+
+`blood-etl verify PLAN` compares every staged row with the row of the same `id` in the table, on the columns of the plan. It prints one JSON line per table.
+
+```json
+{"table":"stores","rows":2500,"missing":0,"different":0,"matched":true}
+```
+
+- Exit 0 means every staged row is in the table with the staged values. Exit 1 with `"matched":false` means rows are missing or differ.
+- Rows that the table holds and the file does not are not counted. Rejected and filtered rows are not compared.
+- The run must be complete. The staged parts are checked against their checksum, and the plan and target must be the ones of the state directory. Otherwise it prints `E_VERIFY`.
+- Changes that the application makes after the load show up as differences. So do triggers that rewrite values.
+- It writes nothing to the table or the state directory. It needs permission to create temporary tables.
+- PostgreSQL targets only.
 
 ## Not included
 
-Database sources, named connections, parallel streams, incremental reads by `updated_at`, full refresh and schema discovery.
+Database sources, named connections, parallel streams, incremental reads by `updated_at`, full refresh and generating a plan from a table.
 
 Use `decimal` for money. `float` can round before the database sees the value. `decimal` is described in the [typed pipeline contract](typed-pipelines.md#contract) and needs a PostgreSQL target, because SQLite has no exact decimal type and would store a binary approximation.
 
 ## Tests
 
-`python3 tests/streams_sqlite_test.py ./blood-etl` and `python3 tests/streams_postgres_test.py ./blood-etl` cover several tables. `python3 tests/unified_sqlite_test.py ./blood-etl` needs strace. It kills the run at each rename and sync call, resumes it and compares the table with the expected rows. `python3 tests/unified_postgres_test.py ./blood-etl` needs the PostgreSQL server tools and covers a failure in a later part and a replay.
+`python3 tests/streams_sqlite_test.py ./blood-etl` and `python3 tests/streams_postgres_test.py ./blood-etl` cover several tables. `python3 tests/unified_sqlite_test.py ./blood-etl` needs strace. It kills the run at each rename and sync call, resumes it and compares the table with the expected rows. `python3 tests/unified_postgres_test.py ./blood-etl` needs the PostgreSQL server tools and covers a failure in a later part and a replay. `python3 tests/postgres_verify_test.py ./blood-etl` covers the schema check and reconciliation.

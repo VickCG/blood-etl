@@ -8,6 +8,9 @@ Notable changes to this project.
 
 - `source_columns` reads selected columns from a wider CSV file.
 - `docx-export FILE DIR TABLE` writes a table of a Word `.docx` file to JSONL, and refuses tables it cannot read without losing or guessing a value.
+- A version 3 job checks its PostgreSQL table before transforming the source and reports every mismatch as `E_SCHEMA`. `check PLAN` runs that check alone.
+- `verify PLAN` reconciles the loaded rows of a job with its PostgreSQL table.
+- `pg-schema TABLE` prints the columns of a PostgreSQL table as JSON.
 - `preview PLAN` prints a bounded sample of output rows and reject codes without writing anything.
 - `run PLAN --progress` reports processed and committed bytes on standard error.
 - `refresh PLAN` adds new partition files to a published collection without transforming the earlier ones again. Changed, removed, reordered or duplicate partitions are refused.
@@ -15,6 +18,9 @@ Notable changes to this project.
 ### Changed
 
 - A failed pipeline prints a `hint:` line after its error code. Exit codes and the first line are unchanged.
+- PostgreSQL commands use a built-in client from Blood's `pg` package instead of `psql`. Blood describes its TLS and cryptography as pre-alpha and unaudited. TLS now checks the certificate and host name, MD5 passwords and IPv6 are not supported and connection URIs and service files are not read. See [PostgreSQL](docs/connectors.md#postgresql).
+- A failed PostgreSQL command prints the SQLSTATE and the table, column or constraint.
+- The check that a column stores a value unchanged converts each row once instead of once per field, which made loads faster.
 
 ## 0.1.0-alpha.2 - 2026-12-29
 

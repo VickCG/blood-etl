@@ -1,0 +1,173 @@
+namespace etl
+
+const MAX_CONNECTION_RETRIES: u64 = 3
+const INITIAL_BACKOFF_NS: i64 = 250_000_000
+const SOL_SOCKET_LEVEL: i32 = 1
+const SO_KEEPALIVE_NAME: i32 = 9
+const IPPROTO_TCP_LEVEL: i32 = 6
+const TCP_KEEPIDLE_NAME: i32 = 4
+const TCP_KEEPINTVL_NAME: i32 = 5
+const TCP_KEEPCNT_NAME: i32 = 6
+const TCP_USER_TIMEOUT_NAME: i32 = 18
+const KEEPALIVE_IDLE_S: i32 = 30
+const KEEPALIVE_INTERVAL_S: i32 = 10
+const KEEPALIVE_PROBES: i32 = 3
+const UNACKNOWLEDGED_TIMEOUT_MS: i32 = 60_000
+const SOCKET_OPTION_BYTES: u32 = 4
+
+bundle PostgresAccess = {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Net.Live, std.sys.Dns.Live,
+    std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, std.os.Libc
+}
+
+enum ServerAttempt<T> {
+    Done(T)
+    Lost
+    Refused
+}
+
+fn with_postgres<T>(work: (mut pg.Conn) -> Result<T, pg.Error>) -> T
+    needs { PostgresAccess } fails { ConnectorFailure, InvalidConnector } {
+    let config = postgres_config()?
+    let delay_ns = INITIAL_BACKOFF_NS
+    for attempt in 0..MAX_CONNECTION_RETRIES + 1 {
+        match attempt_postgres(config, work) {
+            .Done(value) => return value
+            .Refused => break
+            .Lost => {
+                if attempt == MAX_CONNECTION_RETRIES { break }
+                std.sys.Clock.sleep(std.time.Duration { ns: delay_ns })
+                delay_ns *= 2
+            }
+        }
+    }
+    fail ConnectorFailure {}
+}
+
+fn attempt_postgres<T>(config: pg.Config, work: (mut pg.Conn) -> Result<T, pg.Error>) -> ServerAttempt<T>
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random,
+        std.sys.TlsRoots, std.sys.Stdio, std.os.Libc } {
+    try {
+        let conn = pg.connect_with_stream(config, dial_server(config)?)?
+        defer pg.Conn.close(move conn)
+        match move work(mut conn) {
+            .Ok(value) => .Done(value)
+            .Err(error) => classify_failure(error)
+        }
+    } catch {
+        e => classify_failure(e)
+    }
+}
+
+fn local_failure<T>() -> Result<T, pg.Error> {
+    .Err(.Config("a local transfer file could not be used"))
+}
+
+fn classify_failure<T>(error: pg.Error) -> ServerAttempt<T> needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("E_POSTGRES: ${describe_failure(error)}")
+    match error {
+        .Io(_) | .Closed => .Lost
+        .Server(refusal) => {
+            if is_lost_session(refusal.code) { .Lost } else { .Refused }
+        }
+        _ => .Refused
+    }
+}
+
+fn is_lost_session(sqlstate: str) -> bool {
+    std.text.starts_with(sqlstate, "08") || std.text.starts_with(sqlstate, "57P")
+}
+
+fn describe_failure(error: pg.Error) -> str {
+    match error {
+        .Server(refusal) => describe_refusal(refusal)
+        .Io(_) | .Closed => "the connection failed or was lost"
+        .Auth(_) => "authentication failed, check PGUSER and the password settings"
+        .Tls(reason) => "TLS failed, check the certificate and PGSSLMODE: $reason"
+        .Unsupported(reason) => "unsupported by the client: $reason"
+        .Config(reason) => reason.clone()
+        _ => "the client could not complete the request"
+    }
+}
+
+fn describe_refusal(refusal: pg.ServerError) -> str {
+    let text = "sqlstate=${refusal.code}"
+    if refusal.table != "" { text = "$text table=${refusal.table}" }
+    if refusal.column != "" { text = "$text column=${refusal.column}" }
+    if refusal.constraint != "" { text = "$text constraint=${refusal.constraint}" }
+    text
+}
+
+fn dial_server(config: pg.Config) -> pg.TcpTransport
+    needs { std.sys.Net, std.sys.Dns, std.os.Libc } fails { pg.Error } {
+    if std.text.starts_with(config.host, "/") {
+        return dial_socket_file("${config.host}/.s.PGSQL.${config.port}")?
+    }
+    let timeout = std.os.Timespec {
+        sec: (config.connect_timeout_ms / 1000).to_i64(), nsec: 0
+    }
+    let address = std.sys.SocketAddr.v4(resolve_host(config.host)?, config.port)
+    try {
+        let fd = std.sys.Net.connect(address, .Some(timeout))?
+        keep_alive(fd)
+        pg.TcpTransport.new(move fd)
+    } catch {
+        std.sys.IoError => { fail pg.Error.Io("connect") }
+    }
+}
+
+fn dial_socket_file(path: str) -> pg.TcpTransport needs { std.os.Libc } fails { pg.Error } {
+    try {
+        pg.TcpTransport.new(std.os.unix_connect(path)?)
+    } catch {
+        std.os.Errno => { fail pg.Error.Io("connect") }
+    }
+}
+
+fn resolve_host(host: str) -> std.sys.Ipv4Addr needs { std.sys.Dns } fails { pg.Error } {
+    if parse_address(host) is .Some(address) { return address }
+    let found: Option<Vec<str>> = try std.sys.Dns.resolve(host)
+    if found is .Some(candidates) && first_address(candidates) is .Some(address) { return address }
+    fail pg.Error.Io("resolve")
+}
+
+fn first_address(candidates: Vec<str>) -> Option<std.sys.Ipv4Addr> {
+    for index in 0..candidates.len() {
+        if parse_address(candidates[index]) is .Some(address) { return .Some(address) }
+    }
+    .None
+}
+
+fn parse_address(text: str) -> Option<std.sys.Ipv4Addr> {
+    try std.sys.Ipv4Addr.parse(text)
+}
+
+fn keep_alive(fd: std.os.Fd) needs { std.os.Libc } {
+    let raw = fd.borrow().raw_fd()
+    enable_keepalive(raw)
+    set_tcp_option(raw, TCP_KEEPIDLE_NAME, KEEPALIVE_IDLE_S)
+    set_tcp_option(raw, TCP_KEEPINTVL_NAME, KEEPALIVE_INTERVAL_S)
+    set_tcp_option(raw, TCP_KEEPCNT_NAME, KEEPALIVE_PROBES)
+    set_tcp_option(raw, TCP_USER_TIMEOUT_NAME, UNACKNOWLEDGED_TIMEOUT_MS)
+}
+
+fn enable_keepalive(raw: i32) needs { std.os.Libc } {
+    let option = std.os.SockOpt { value: 1 }
+    let applied: Option<i32> = try std.os.Libc.setsockopt(
+        raw, SOL_SOCKET_LEVEL, SO_KEEPALIVE_NAME, option, SOCKET_OPTION_BYTES)
+    if applied is .None { return }
+}
+
+fn set_tcp_option(raw: i32, name: i32, value: i32) needs { std.os.Libc } {
+    let option = std.os.SockOpt { value: value }
+    let applied: Option<i32> = try std.os.Libc.setsockopt(
+        raw, IPPROTO_TCP_LEVEL, name, option, SOCKET_OPTION_BYTES)
+    if applied is .None { return }
+}
+
+test "a refusal names schema objects and never the server message" {
+    let refusal = pg.ServerError { code: "23505", constraint: "stores_pkey", message: "secret" }
+    assert describe_refusal(refusal) == "sqlstate=23505 constraint=stores_pkey"
+    assert is_lost_session("57P01")
+    assert !is_lost_session("57014")
+}

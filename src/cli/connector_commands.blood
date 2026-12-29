@@ -4,10 +4,11 @@ fn is_connector(command: str) -> bool {
     if command == "pg-export" || command == "pg-load" { return true }
     if command == "sqlite-export" || command == "sqlite-load" { return true }
     if command == "pg-load-columns" || command == "sqlite-load-columns" { return true }
-    command == "parquet" || command == "docx-export"
+    command == "parquet" || command == "docx-export" || command == "pg-schema"
 }
 
 fn count_operands(command: str) -> u64 {
+    if command == "pg-schema" { return 1 }
     if command == "sqlite-load-columns" || command == "docx-export" { 3 } else { 2 }
 }
 
@@ -20,7 +21,7 @@ fn check_operands(arguments: Vec<str>) fails { InvalidConnector } {
 }
 
 fn run_connector(arguments: Vec<str>) -> u8
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    needs { PostgresAccess, std.sys.Process } {
     try {
         check_operands(arguments)?
         let result = dispatch_connector(arguments)?
@@ -44,11 +45,12 @@ fn run_connector(arguments: Vec<str>) -> u8
 }
 
 fn dispatch_connector(arguments: Vec<str>) -> str
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio }
+    needs { PostgresAccess, std.sys.Process }
     fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector,
         DocxRefused } {
     let command = arguments[0].clone()
     let first = arguments[1].clone()
+    if command == "pg-schema" { return std.json.encode(inspect_postgres(first)?) }
     let second = arguments[2].clone()
 
     if command == "parquet" { return write_parquet(first, second)? }

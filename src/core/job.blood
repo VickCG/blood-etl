@@ -1,5 +1,7 @@
 namespace etl
 
+const KEY_COLUMN: str = "id"
+
 @derive(std.Json)
 pub struct Target {
     pub kind: str
