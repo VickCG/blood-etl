@@ -2,6 +2,8 @@
 
 Measured on 2026-12-28 on a build of commit 58efbc2, which is older than `v0.1.0-alpha.1`. The released executable was not measured again. blood-etl was slower than DuckDB in every case, by 2 to 5 times, and used less than a tenth of its memory. Every counted run produced the expected rows. These results do not support calling blood-etl high performance.
 
+A [later baseline on a different workload](#baseline-against-duckdb-2026-12-29) measured commit 563742d 1.4 to 2.3 times faster than DuckDB. Neither result carries over to the other workload.
+
 ## Results
 
 Wall time in seconds, median of three runs with the fastest and slowest in parentheses.
@@ -47,18 +49,21 @@ Raw results: [512 MiB](../experiments/benchmark/compare-512mib.json), [2 GiB JSO
 
 ## Reproduce
 
-It needs Linux with systemd user scopes, GNU time, passwordless sudo to drop the page cache, DuckDB and Sling. Allow free disk space of about three times the JSONL input size. From the repository root:
+Use a disposable Linux machine that runs nothing else: before every run the script drops the page cache of the whole machine, and it deletes its `attempt` directory under `--work`. It needs systemd user scopes, GNU time, passwordless sudo and the tools you select. Allow free disk space of about three times the JSONL input size.
+
+Choose tools with repeated `--tool`. Without it, all three are measured. Only the paths of selected tools are needed. From the repository root, with Blood and DuckDB:
 
 ```sh
 work=$(mktemp -d)
-tools="--blood ./blood-etl --duckdb $(command -v duckdb) --sling $(command -v sling)"
-python3 benchmarks/compare_benchmark.py $tools --work "$work" --report report-512.json \
-    --size-mib 512 --runs 3
-python3 benchmarks/compare_benchmark.py $tools --work "$work" --report report-2048.json \
-    --size-mib 2048 --runs 3 --tool blood --tool duckdb --workload jsonl
+python3 benchmarks/compare_benchmark.py --blood ./blood-etl --duckdb "$(command -v duckdb)" \
+    --tool blood --tool duckdb --work "$work" --report report-512.json --size-mib 512 --runs 3
 ```
 
-Use `--workload csv` and another report file for the CSV case. `--resume` keeps the runs already in the report and measures the rest. The generated input stays in the work directory.
+Add `--sling "$(command -v sling)"` and drop both `--tool` options to include Sling. The 2 GiB runs above used `--size-mib 2048 --tool blood --tool duckdb`, with `--workload csv` and another report file for the CSV case. Keep the report outside the work directory. The generated input stays in the work directory.
+
+`--resume` keeps the runs already in the report and measures the rest. It refuses, and leaves the report as it was, when the input, a selected tool, its settings or the machine differ from what the report records. The summary covers the selected tools only.
+
+This invocation with `--size-mib 8 --runs 1` was run on 2026-12-29 in a new Ubuntu 24.04 virtual machine without Sling, with DuckDB 1.4.3 and a build of commit 563742d: four runs matched, and repeating it with `--resume` added none. It checks the wiring, not speed.
 
 ## Workload suite, 2026-12-29
 
@@ -82,6 +87,102 @@ The background sync was measured separately on CSV to JSONL, twelve interleaved 
 A later run of the final build, with the background sync and optional compression, held every output digest. Its wall times ranged up to fourfold on a busy host, so they are not reported. Peak resident memory was 4.5 to 5.0 MiB with plain output and 6.3 MiB with `jsonl.zst` output, and the executable was 6.3 MiB. That run does not support a claim about compression speed or ratio: the generated rows repeat far more than real data.
 
 The virtual disk read at 1.1 to 1.3 GB/s and wrote durably at about 490 MB/s, so a job that writes as much as it reads cannot reach 500 MB/s here. Sizes above 100 MB, other tools on this input and memory growth with size were not measured.
+
+## Baseline against DuckDB, 2026-12-29
+
+[baseline_benchmark.py](../benchmarks/baseline_benchmark.py) runs Blood and DuckDB on the same input under one CPU, 512 MiB and no swap, and compares every output record with values computed by the generator. The revision is commit 563742d, which is `v0.1.0-alpha.2`, built with Blood 0.0.25, executable SHA-256 `b67e553e41daf05a78afd0d555f234a00209589788d67004fc8d9b52abc17ece`. DuckDB is 1.4.3 with `threads=1` and `memory_limit='384MB'`. The host is an Ubuntu 24.04 x86-64 virtual machine with 2 vCPUs, 3 GB and an ext4 virtual disk, on a laptop that was also running other work.
+
+The input has eight columns and about 200 bytes a row. `full` writes every value unchanged. `mixed` trims, casts an integer and a decimal, changes case and keeps half of the rows. The queries are recorded in each report, and the generators are seeded with the row count. Five rounds, tool order rotated, median with range in seconds. All 60 runs matched.
+
+| Input | Case | Blood | DuckDB | DuckDB / Blood |
+| --- | --- | --- | --- | --- |
+| 100 MB, cold | full | 0.65 (0.59–0.97) | 1.33 (1.20–1.40) | 2.0 |
+| 100 MB, cold | mixed | 1.78 (0.89–5.43) | 1.76 (1.19–2.47) | 1.0, a tie |
+| 1 GB, cold | full | 11.06 (9.12–12.45) | 21.00 (15.91–30.34) | 1.9 |
+| 1 GB, cold | mixed | 8.53 (7.58–8.88) | 11.98 (10.49–14.98) | 1.4 |
+| 1 GB, warm | full | 5.21 (5.20–5.37) | 11.83 (11.47–11.93) | 2.3 |
+| 1 GB, warm | mixed | 5.62 (5.58–6.01) | 10.74 (10.46–11.13) | 1.9 |
+
+| 1 GB | Blood | DuckDB |
+| --- | --- | --- |
+| Peak process RSS | 5 MiB | 99–125 MiB |
+| Peak cgroup memory, page cache included | 512 MiB, the limit | 512 MiB, the limit |
+| Output bytes, full and mixed | 1,405,000,000 and 682,500,000 | the same |
+
+The two tools do not promise the same durability. Blood syncs every part and its checkpoint as it goes. DuckDB was not asked to sync, and a `sync` after its run took up to 1.8 s at the median. Adding the sync time to both raises the ratios to at most 2.6. Times on this host vary widely, up to twofold between cold runs of one case, so treat small differences as noise. A 20–50× lead, which the roadmap holds as a question, was not observed.
+
+Raw reports: [100 MB cold](../experiments/baseline/base-100-cold.json), [1 GB cold](../experiments/baseline/base-1000-cold.json), [1 GB warm](../experiments/baseline/base-1000-warm.json).
+
+### Where the time goes
+
+A build of the column selection work with symbols, 200 MB of input, `perf` with the `cpu-clock` event and `strace -c -w`. Cycle, branch and allocation counters are unavailable in this virtual machine.
+
+| Case | Wall / user / system, s | Largest CPU cost |
+| --- | --- | --- |
+| full | 1.69 / 0.94 / 0.42 | Batch loop with the inlined record scanner, 15%, and value copying, 14% |
+| mixed | 1.27 / 0.96 / 0.15 | Casts and encoding spread over several functions, none above 8% |
+| 3 of 100 columns, flag last | 0.54 / 0.47 / 0.02 | Batch loop with the inlined scanner and field offsets, 66% |
+| keep 1 of 1,000, flag first | 0.73 / 0.67 / 0.01 | Casing and encoding values of rows that are then dropped, about 25% |
+| JSONL, large escaped unused string | 1.44 / 1.28 / 0.11 | `std.json` string parsing, 51% |
+
+The disk read at 0.85–0.91 GB/s. Durable writes measured 183 and 284 MB/s in this session and 490 MB/s in an earlier one, so full output, which writes 1.4 bytes for each byte read, is close to the storage limit and the figure is not stable. The full-output case spends 0.9 s in `fsync` on the background thread. The guest uses the `hpet` clock source, which shows up as `read_hpet` in kernel samples. Raw data: [profile](../experiments/baseline/profile.txt), [system calls](../experiments/baseline/strace.txt). The system call tables in the first file lost their leading lines, which the second file has.
+
+## Column selection and filtered rows, 2026-12-29
+
+Two changes followed the profile. A row that has already failed a filter is still validated but its text is no longer encoded. A simple CSV record now builds field positions only for the selected columns, not for all of them. 200 MB of input, warm cache, the same host and limits, every output matched. Median seconds of 7 runs.
+
+| Case | Before both | After the filter change | After both |
+| --- | --- | --- | --- |
+| keep 1 of 1,000, flag first | 0.52 | 0.42 | 0.44 |
+| keep 1 of 2, flag first | 0.76 | 0.71 | 0.74 |
+| 3 of 100 columns, flag first | 0.36 | 0.35 | 0.31 |
+| 3 of 100 columns, flag in the middle | 0.37 | 0.36 | 0.33 |
+| 3 of 100 columns, flag last | 0.39 | 0.35 | 0.33 |
+| full | 0.98 | 0.96 | 0.99 |
+| mixed | 0.94 | 0.94 | 0.95 |
+
+The filter change saves 7 to 19% where rows are dropped. The offset change saves 6 to 11% on the wide cases. The small losses in the last column were measured again with 15 runs and did not repeat: 0.70 and 0.71 s for keep half, 1.04 and 1.03 s for keep all, 0.99 and 1.00 s for full output. Peak resident memory did not change. Raw reports: [three builds](../experiments/baseline/ab-05-06.json), [repeated controls](../experiments/baseline/ab-05-controls.json).
+
+### Changes not made
+
+| Candidate | Decision |
+| --- | --- |
+| Borrow the value instead of copying it before changing case | Built and measured twice with 15 runs: +1.5% on mixed and −1% on keep all, inside a spread of 1.0 to 1.9 s on a loaded host. Dropped, so the full suites were not run on it. Reports: [first](../experiments/baseline/ab-07.json), [repeat](../experiments/baseline/ab-07-repeat.json) |
+| Skip escaped strings in unused JSONL values without `std.json` | Not made. It would need a second implementation of the standard library's escape and surrogate acceptance rules to keep rejects identical, for one input shape |
+| Change the scanner | Deferred. It is inlined in the batch loop and was not separated from it by the profile |
+| Change how parts are written or synced | Deferred. Sync already runs on a background thread and the ordering protects recovery |
+| Transform batches in parallel | No-go for now. Every comparison is under a one-CPU quota, the host has too few cores to measure scaling, write headroom is unstable and can be near zero, and parallel batches would multiply the buffers behind the 5 MiB footprint. Revisit with a CPU-bound case, a measured storage margin and a memory budget |
+
+## The build with column selection, 2026-12-29
+
+Executable SHA-256 `61e2a7ddf1cde6257aa77b565b338d7bffbbaa4dc3218c845b753f86422a7573`, the same host, limits and DuckDB settings as the baseline, 200 MB of input, warm cache. Median of 3 runs in seconds with range; every run matched.
+
+| Case | Blood | DuckDB | DuckDB / Blood |
+| --- | --- | --- | --- |
+| full | 0.99 (0.97–1.22) | 2.95 (2.19–2.98) | 3.0 |
+| mixed | 0.94 (0.92–1.68) | 2.55 (1.67–4.02) | 2.7 |
+| 3 of 100 columns, flag in the middle | 0.57 (0.30–0.64) | 2.68 (2.09–3.43) | 4.7 |
+| keep 1 of 1,000, flag first | 0.67 (0.48–1.17) | 0.77 (0.75–1.95) | 1.15, within noise |
+| JSONL, large escaped unused string | 2.65 (1.12–8.99) | 1.05 (0.59–1.11) | 0.4, Blood is slower |
+
+Three runs on a host that was loaded at times give wide ranges, so read the ratios as rough. Peak RSS was 5 MiB for Blood and 62–100 MiB for DuckDB. These rows are not comparable with the 1 GB rows above.
+
+Memory does not grow with input: the full-output job on 4,000,000,000 bytes and 20,000,000 rows finished in 37.4 s under the same limits with 4,992 KiB peak RSS, about the same as at 100 MB and 1 GB. A 1 GB comparison of this build was stopped after five runs on a loaded host and supports no conclusion.
+
+Raw data: [comparison](../experiments/baseline/final-200-warm.json), [4 GB run](../experiments/baseline/final-memory-and-connector-probes.txt), [stopped 1 GB run](../experiments/baseline/final-1000-cold-partial.json).
+
+## Adding one file to a history, 2026-12-29
+
+[refresh_benchmark.py](../benchmarks/refresh_benchmark.py): 100 files of 20,000 rows are published, one more is added, and the same list runs again. The job is the mixed one above, 404,000,000 history bytes, cold cache, the limits above, median of 5 rounds in seconds with range. The final blood output matched value by value. DuckDB wrote the same number of bytes; this run did not check its values.
+
+| Step | Blood `refresh` | DuckDB |
+| --- | --- | --- |
+| First 100 files | 7.94 (6.14–8.74) | |
+| Add one file | 2.05 (1.36–2.80) | 0.25 (0.16–0.36) for the new file alone, 2.89 (2.17–3.18) with a SHA-256 of the history |
+| Nothing new | 1.98 (1.26–2.07) | |
+| Rebuild all 101 files | | 6.34 (4.86–6.85) |
+
+Adding a file made Blood read all 404,000,000 bytes to check their content, check 273,000,000 committed output bytes, transform 4,000,000 bytes and write 2,730,000. Peak resident memory was 5 MiB, and DuckDB used 37–49 MiB. A refresh is therefore about 3 times faster than rebuilding, and about 8 times slower than a DuckDB job that trusts the history without reading it. DuckDB does not record which files an export holds or publish them as one generation. [Raw report](../experiments/baseline/refresh.json).
 
 ## Benchmark on GitHub runners
 

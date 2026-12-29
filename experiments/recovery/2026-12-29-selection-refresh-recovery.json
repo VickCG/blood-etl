@@ -1,0 +1,405 @@
+{
+ "input_bytes": 2147483688,
+ "counts": {
+  "rows": 506094,
+  "emit": 459033,
+  "reject": 32128,
+  "filter": 14933
+ },
+ "baseline": {
+  "exit": 3,
+  "seconds": 6.022,
+  "first_commit_seconds": 1.314,
+  "rss_kib": 6272
+ },
+ "manifest": {
+  "version": 3,
+  "source": "2049:788714:2147483688:1798539870551893772",
+  "plan_id": 8776937633968209679,
+  "offset": 2147483688,
+  "parts": 22,
+  "rows": 506094,
+  "rejected": 32128,
+  "checksum": 17854276858616616903,
+  "filtered": 14933,
+  "seal": 11491402429687557951,
+  "complete": true
+ },
+ "final": {
+  "exit": 3,
+  "seconds": 0.917,
+  "first_commit_seconds": 0.569,
+  "rss_kib": 6144
+ },
+ "interruptions": [
+  {
+   "exit": -9,
+   "seconds": 0.878,
+   "first_commit_seconds": 0.843,
+   "kind": "during-run",
+   "parts_before": 0,
+   "parts_after": 1,
+   "uncommitted": "none",
+   "output_bytes": 33817861,
+   "leftover_files": 4
+  },
+  {
+   "exit": -9,
+   "seconds": 1.217,
+   "first_commit_seconds": null,
+   "kind": "manifest-rename",
+   "parts_before": 1,
+   "parts_after": 1,
+   "uncommitted": "part+reject",
+   "output_bytes": 67373143,
+   "leftover_files": 7
+  },
+  {
+   "exit": -9,
+   "seconds": 0.488,
+   "first_commit_seconds": 0.48,
+   "kind": "during-run",
+   "parts_before": 1,
+   "parts_after": 2,
+   "uncommitted": "none",
+   "output_bytes": 84150744,
+   "leftover_files": 11
+  },
+  {
+   "exit": -9,
+   "seconds": 1.319,
+   "first_commit_seconds": null,
+   "kind": "part-rename",
+   "parts_before": 2,
+   "parts_after": 2,
+   "uncommitted": "none",
+   "output_bytes": 117706381,
+   "leftover_files": 15
+  },
+  {
+   "exit": -9,
+   "seconds": 1.253,
+   "first_commit_seconds": 1.244,
+   "kind": "manifest-dirsync",
+   "parts_before": 2,
+   "parts_after": 3,
+   "uncommitted": "none",
+   "output_bytes": 151262017,
+   "leftover_files": 17
+  },
+  {
+   "exit": -9,
+   "seconds": 1.448,
+   "first_commit_seconds": null,
+   "kind": "reject-rename",
+   "parts_before": 3,
+   "parts_after": 3,
+   "uncommitted": "part",
+   "output_bytes": 184817931,
+   "leftover_files": 20
+  },
+  {
+   "exit": -9,
+   "seconds": 1.226,
+   "first_commit_seconds": null,
+   "kind": "reject-rename",
+   "parts_before": 3,
+   "parts_after": 3,
+   "uncommitted": "part",
+   "output_bytes": 201660009,
+   "leftover_files": 23
+  },
+  {
+   "exit": -9,
+   "seconds": 1.326,
+   "first_commit_seconds": null,
+   "kind": "manifest-rename",
+   "parts_before": 3,
+   "parts_after": 3,
+   "uncommitted": "part+reject",
+   "output_bytes": 218502332,
+   "leftover_files": 26
+  },
+  {
+   "exit": -9,
+   "seconds": 1.321,
+   "first_commit_seconds": null,
+   "kind": "reject-rename",
+   "parts_before": 3,
+   "parts_after": 3,
+   "uncommitted": "part",
+   "output_bytes": 235344410,
+   "leftover_files": 29
+  },
+  {
+   "exit": -9,
+   "seconds": 0.613,
+   "first_commit_seconds": 0.61,
+   "kind": "during-run",
+   "parts_before": 3,
+   "parts_after": 4,
+   "uncommitted": "none",
+   "output_bytes": 252122287,
+   "leftover_files": 31
+  },
+  {
+   "exit": -9,
+   "seconds": 0.507,
+   "first_commit_seconds": 0.497,
+   "kind": "during-run",
+   "parts_before": 4,
+   "parts_after": 5,
+   "uncommitted": "none",
+   "output_bytes": 285677515,
+   "leftover_files": 33
+  },
+  {
+   "exit": -9,
+   "seconds": 1.097,
+   "first_commit_seconds": null,
+   "kind": "manifest-rename",
+   "parts_before": 5,
+   "parts_after": 5,
+   "uncommitted": "part+reject",
+   "output_bytes": 319232354,
+   "leftover_files": 36
+  },
+  {
+   "exit": -9,
+   "seconds": 0.093,
+   "first_commit_seconds": null,
+   "kind": "during-startup",
+   "parts_before": 5,
+   "parts_after": 5,
+   "uncommitted": "none",
+   "output_bytes": 324273582,
+   "leftover_files": 38
+  },
+  {
+   "exit": -9,
+   "seconds": 1.137,
+   "first_commit_seconds": null,
+   "kind": "part-rename",
+   "parts_before": 5,
+   "parts_after": 5,
+   "uncommitted": "none",
+   "output_bytes": 357828173,
+   "leftover_files": 42
+  },
+  {
+   "exit": -9,
+   "seconds": 1.475,
+   "first_commit_seconds": 1.472,
+   "kind": "manifest-dirsync",
+   "parts_before": 5,
+   "parts_after": 6,
+   "uncommitted": "none",
+   "output_bytes": 374605417,
+   "leftover_files": 44
+  },
+  {
+   "exit": -9,
+   "seconds": 0.509,
+   "first_commit_seconds": 0.503,
+   "kind": "during-run",
+   "parts_before": 6,
+   "parts_after": 7,
+   "uncommitted": "none",
+   "output_bytes": 408159933,
+   "leftover_files": 46
+  },
+  {
+   "exit": -9,
+   "seconds": 0.864,
+   "first_commit_seconds": 0.855,
+   "kind": "during-run",
+   "parts_before": 7,
+   "parts_after": 8,
+   "uncommitted": "none",
+   "output_bytes": 441714751,
+   "leftover_files": 48
+  },
+  {
+   "exit": -9,
+   "seconds": 1.507,
+   "first_commit_seconds": 1.495,
+   "kind": "manifest-dirsync",
+   "parts_before": 8,
+   "parts_after": 9,
+   "uncommitted": "none",
+   "output_bytes": 475269859,
+   "leftover_files": 50
+  },
+  {
+   "exit": -9,
+   "seconds": 0.278,
+   "first_commit_seconds": null,
+   "kind": "during-startup",
+   "parts_before": 9,
+   "parts_after": 9,
+   "uncommitted": "none",
+   "output_bytes": 485319361,
+   "leftover_files": 52
+  },
+  {
+   "exit": -9,
+   "seconds": 1.523,
+   "first_commit_seconds": null,
+   "kind": "part-rename",
+   "parts_before": 9,
+   "parts_after": 9,
+   "uncommitted": "none",
+   "output_bytes": 518874542,
+   "leftover_files": 56
+  },
+  {
+   "exit": -9,
+   "seconds": 0.332,
+   "first_commit_seconds": null,
+   "kind": "during-startup",
+   "parts_before": 9,
+   "parts_after": 9,
+   "uncommitted": "none",
+   "output_bytes": 536963455,
+   "leftover_files": 60
+  },
+  {
+   "exit": -9,
+   "seconds": 0.566,
+   "first_commit_seconds": 0.563,
+   "kind": "during-run",
+   "parts_before": 9,
+   "parts_after": 10,
+   "uncommitted": "none",
+   "output_bytes": 570518638,
+   "leftover_files": 62
+  },
+  {
+   "exit": -9,
+   "seconds": 0.122,
+   "first_commit_seconds": null,
+   "kind": "during-startup",
+   "parts_before": 10,
+   "parts_after": 10,
+   "uncommitted": "none",
+   "output_bytes": 570518638,
+   "leftover_files": 62
+  },
+  {
+   "exit": -9,
+   "seconds": 2.398,
+   "first_commit_seconds": 1.807,
+   "kind": "manifest-dirsync",
+   "parts_before": 10,
+   "parts_after": 12,
+   "uncommitted": "none",
+   "output_bytes": 620851347,
+   "leftover_files": 64
+  },
+  {
+   "exit": -9,
+   "seconds": 0.844,
+   "first_commit_seconds": 0.561,
+   "kind": "during-run",
+   "parts_before": 12,
+   "parts_after": 14,
+   "uncommitted": "none",
+   "output_bytes": 671183903,
+   "leftover_files": 66
+  },
+  {
+   "exit": -9,
+   "seconds": 1.918,
+   "first_commit_seconds": null,
+   "kind": "manifest-rename",
+   "parts_before": 14,
+   "parts_after": 14,
+   "uncommitted": "part+reject",
+   "output_bytes": 704739070,
+   "leftover_files": 69
+  },
+  {
+   "exit": -9,
+   "seconds": 0.695,
+   "first_commit_seconds": 0.668,
+   "kind": "during-run",
+   "parts_before": 14,
+   "parts_after": 15,
+   "uncommitted": "none",
+   "output_bytes": 721516289,
+   "leftover_files": 73
+  },
+  {
+   "exit": -9,
+   "seconds": 0.677,
+   "first_commit_seconds": 0.673,
+   "kind": "during-run",
+   "parts_before": 15,
+   "parts_after": 16,
+   "uncommitted": "none",
+   "output_bytes": 755122377,
+   "leftover_files": 75
+  },
+  {
+   "exit": -9,
+   "seconds": 2.477,
+   "first_commit_seconds": 1.939,
+   "kind": "part-rename",
+   "parts_before": 16,
+   "parts_after": 17,
+   "uncommitted": "none",
+   "output_bytes": 805514546,
+   "leftover_files": 79
+  },
+  {
+   "exit": -9,
+   "seconds": 2.685,
+   "first_commit_seconds": 2.064,
+   "kind": "reject-rename",
+   "parts_before": 17,
+   "parts_after": 18,
+   "uncommitted": "part",
+   "output_bytes": 855855449,
+   "leftover_files": 82
+  }
+ ],
+ "end": {
+  "output_bytes": 891220614,
+  "leftover_files": 82
+ },
+ "seed": 20261228,
+ "first_checkpoint": {
+  "resumed_exit": 3,
+  "leftovers": [
+   ".manifest.json.blood-tmp-27332-4524020037352788948",
+   "manifest.json",
+   "part-0.jsonl",
+   "reject-0.jsonl"
+  ],
+  "recovered": true
+ },
+ "kernel": "6.8.0-155-generic",
+ "binary_sha256": "61e2a7ddf1cde6257aa77b565b338d7bffbbaa4dc3218c845b753f86422a7573",
+ "limits": [
+  "-p",
+  "MemoryMax=512M",
+  "-p",
+  "MemorySwapMax=0",
+  "-p",
+  "CPUQuota=100%"
+ ],
+ "summary": {
+  "uninterrupted_seconds": 6.022,
+  "all_attempts_seconds": 33.7,
+  "restart_to_first_commit_seconds": [
+   0.48,
+   0.61,
+   0.855
+  ],
+  "peak_rss_kib": 6272,
+  "peak_output_bytes": 855855449,
+  "leftover_files": 82,
+  "parts_reached_by_last_kill": 18,
+  "total_parts": 22
+ }
+}

@@ -1,0 +1,222 @@
+{
+ "injected": {
+  "legacy": {
+   "outcomes": {
+    "succeeded": 3,
+    "failed and recovered": 70
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "pipeline": {
+   "outcomes": {
+    "succeeded": 3,
+    "failed and recovered": 47
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "multi-part": {
+   "outcomes": {
+    "failed and recovered": 171,
+    "succeeded": 10
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "multi-part-zstd": {
+   "outcomes": {
+    "failed and recovered": 171,
+    "succeeded": 10
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "sqlite-export": {
+   "outcomes": {
+    "succeeded": 4,
+    "failed and recovered": 69
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "sqlite-load": {
+   "outcomes": {
+    "succeeded": 4,
+    "failed and recovered": 23
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "sqlite-load-columns": {
+   "outcomes": {
+    "succeeded": 4,
+    "failed and recovered": 24
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "sqlite-job": {
+   "outcomes": {
+    "succeeded": 4,
+    "failed and recovered": 82
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "parquet": {
+   "outcomes": {
+    "failed and recovered": 18,
+    "succeeded": 10
+   },
+   "broken": [],
+   "most_leftover_files": 1,
+   "most_leftover_bytes": 12556
+  },
+  "selection": {
+   "outcomes": {
+    "succeeded": 3,
+    "failed and recovered": 46
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "refresh": {
+   "outcomes": {
+    "succeeded": 3,
+    "failed and recovered": 112
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "pg-export": {
+   "outcomes": {
+    "failed and recovered": 188,
+    "succeeded": 44
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  }
+ },
+ "full_disk": {
+  "legacy": {
+   "outcomes": {
+    "failed and recovered": 10,
+    "succeeded": 6
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "pipeline": {
+   "outcomes": {
+    "failed and recovered": 10,
+    "succeeded": 6
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "multi-part": {
+   "outcomes": {
+    "failed and recovered": 7,
+    "succeeded": 3
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "multi-part-zstd": {
+   "outcomes": {
+    "failed and recovered": 7,
+    "succeeded": 3
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "sqlite-export": {
+   "outcomes": {
+    "failed and recovered": 10,
+    "succeeded": 6
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "sqlite-load": {
+   "outcomes": {
+    "failed and recovered": 12,
+    "succeeded": 4
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "sqlite-load-columns": {
+   "outcomes": {
+    "failed and recovered": 11,
+    "succeeded": 5
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "sqlite-job": {
+   "outcomes": {
+    "failed and recovered": 13,
+    "succeeded": 3
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "parquet": {
+   "outcomes": {
+    "failed and recovered": 3,
+    "succeeded": 13
+   },
+   "broken": [],
+   "most_leftover_files": 1,
+   "most_leftover_bytes": 8192
+  },
+  "selection": {
+   "outcomes": {
+    "failed and recovered": 10,
+    "succeeded": 6
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "refresh": {
+   "outcomes": {
+    "failed and recovered": 13,
+    "succeeded": 3
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  },
+  "pg-export": {
+   "outcomes": {
+    "failed and recovered": 10,
+    "succeeded": 6
+   },
+   "broken": [],
+   "most_leftover_files": 0,
+   "most_leftover_bytes": 0
+  }
+ }
+}

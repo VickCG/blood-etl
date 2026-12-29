@@ -1,0 +1,35 @@
+hpet
+## full
+strace: Process 13894 attached
+strace: Process 13895 attached
+% time     seconds  usecs/call     calls    errors syscall
+------ ----------- ----------- --------- --------- ------------------
+ 62.00    4.574341       57179        80         3 futex
+ 13.35    0.985273        1256       784           pread64
+ 11.87    0.875613        6345       138           fsync
+  7.86    0.579961         531      1092           write
+  1.26    0.092834         383       242        12 openat
+  0.97    0.071342         310       230           close
+## mixed
+strace: Process 13903 attached
+strace: Process 13904 attached
+% time     seconds  usecs/call     calls    errors syscall
+------ ----------- ----------- --------- --------- ------------------
+ 68.81    3.491405       77586        45         6 futex
+ 14.60    0.740830         954       776           pread64
+  8.11    0.411278        5557        74           fsync
+  4.71    0.238748         447       533           write
+  0.90    0.045555         292       156        10 openat
+  0.73    0.037164         254       146           close
+## wide-last-plain
+strace: Process 13912 attached
+strace: Process 13913 attached
+% time     seconds  usecs/call     calls    errors syscall
+------ ----------- ----------- --------- --------- ------------------
+ 69.89    0.419712         765       548           pread64
+ 12.19    0.073198        4066        18           fsync
+  3.98    0.023914         419        57           write
+  2.60    0.015635         355        44           read
+  2.59    0.015538         304        51         4 openat
+  2.23    0.013404         285        47           close
+524288000 bytes (524 MB, 500 MiB) copied, 1.84472 s, 284 MB/s

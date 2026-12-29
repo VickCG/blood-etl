@@ -27,6 +27,57 @@ Consequences: names are unique across the whole product, and the check reads sou
 - **Explicit state machine** for recovery. Use a typed variant per valid state and exhaustive transitions where the compiler supports them. Keep the transition table testable without a disk.
 - **Strategy** for retry classification only when policies differ. Start with a small decision function. Avoid a class hierarchy, service locator, generic repository, event bus, dynamic plugin ABI and distributed coordinator in v0.1.
 
+### Decision: column selection is a separate outer member of the typed plan
+
+`source_columns` sits beside `plan`, `header` and `rules`. It is hashed into the plan identity only when present, so checkpoints of plans without it stay valid.
+
+| Alternative | Why not |
+| --- | --- |
+| A new plan version | A version also selects the manifest format and job rules, none of which change |
+| A new field in `plan` or in every column | Changes the encoding that identifies existing checkpoints |
+| Ignore undeclared header names | A renamed or added source column would pass unnoticed |
+
+Consequences: the member cannot be dropped or renamed without refusing its checkpoints, and a source that gains a column needs a plan change and a new output directory.
+
+### Decision: refresh a list of immutable files by content
+
+`refresh` turns a finite, ordered list of partition files into one output generation and reuses the partitions it already published. Single-file `run` and its checkpoints are unchanged.
+
+A collection is a typed plan with `"input": ""` and a fourth outer member, `partitions`, listing 1 to 512 files in order. `directory` holds the state:
+
+```text
+directory/
+  generation.json        index of the last completed generation, empty before the first one
+  partitions/NAME/       one pipeline output directory per partition
+```
+
+`generation.json` has a version, the generation number, the plan identity and, per partition, its path, size, BLAKE3 digest, directory, row counts, part count and output checksum, plus a seal over the whole index. It is at most 1 MiB. `NAME` is taken from the content digest and the file identity, so an interrupted refresh finds its own staging directory again.
+
+**Identity.** Every refresh reads every listed file completely and compares its BLAKE3 digest. Path, size and timestamps never prove that a file is unchanged. The bytes read for this are reported.
+
+**Policy.** The new list must start with the published partitions, with the same names, the same content and the same order. Files may only be appended. A removed, renamed, reordered or changed partition, a path or content listed twice and a changed plan are refused before anything is written.
+
+**Order of writes.** The first refresh writes an empty index before it creates anything else, so `partitions/` without an index means the index was lost and is refused. Verify all inputs, then the outputs of reused partitions, then run each new partition with the ordinary runner, and only then replace `generation.json` with a synced temporary file, a rename and a directory sync. Readers follow `generation.json` only.
+
+| Interrupted | State left | The next refresh |
+| --- | --- | --- |
+| While verifying | Nothing changed | Starts over |
+| While a partition is staged | A partial partition directory with its own manifest | Resumes it through the ordinary restore checks |
+| After the last partition, before the index is replaced | Complete partition directories | Verifies them and publishes |
+| While the index is replaced | A temporary file, or either index after an unconfirmed rename | Reads whichever index is in place |
+
+**Cleanup.** The tool deletes nothing. A partition file that changes while its staging is unfinished leaves a directory that no index references. The owner of `directory` may delete unreferenced directories while no refresh runs.
+
+| Alternative | Why not |
+| --- | --- |
+| Trust path, size and modification time | A rewritten file can keep all three |
+| Require a version identifier from the producer | A local file system supplies none, and a wrong one reuses stale rows |
+| Append to the single-file cursor | Changes the existing checkpoint contract and cannot detect changed history |
+| One merged output | Appending a partition would rewrite published bytes |
+| xxh64 as the content identity | Skipping work depends on it, so it must resist more than accidental damage |
+
+Consequences: a refresh costs a read of all history even when nothing changed. The format of `generation.json` is versioned and newer versions are refused. Modifying or removing history means a new directory. Revisit verification when a source can supply identifiers it guarantees.
+
 ## 2. Blood code conventions
 
 1. Pin a known working compiler and dependency resolutions. Record the exact build platform. Isolate toolchain upgrades in a separate change with recovery compatibility tests.

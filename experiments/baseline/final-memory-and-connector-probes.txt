@@ -1,0 +1,32 @@
+compare exit 0
+== 4GB
+{"version":2,"source":"2049:788690:4000000000:1798541708273975943","plan_id":4685072405187010659,"offset":4000000000,"parts":335,"rows":20000000,"rejected":0,"checksum":1902635329180116874,"filtered":0,"seal":5809809140542488839,"complete":true}
+wall=37.42s rss_kib=4992
+input_bytes=4000000000
+output_bytes=5620000245
+== cost
+== base input=2321699
+2321699
+wall=0.00s rss_kib=3968
+binary=231840
+65
+linux-vdso.so.1 libc.so.6 /lib64/ld-linux-x86-64.so.2 
+== parquet input=803514
+803514
+wall=0.00s rss_kib=3712
+binary=584096
+66
+linux-vdso.so.1 libc.so.6 /lib64/ld-linux-x86-64.so.2 
+== xlsx input=2321699
+2800004
+wall=0.14s rss_kib=123904
+binary=444832
+67
+linux-vdso.so.1 libc.so.6 /lib64/ld-linux-x86-64.so.2 
+== pg input=query
+200000
+wall=0.64s rss_kib=79872
+binary=1833376
+96
+linux-vdso.so.1 libc.so.6 /lib64/ld-linux-x86-64.so.2 
+ 17:55:52 up  3:04,  2 users,  load average: 1.22, 1.08, 1.08

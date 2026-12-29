@@ -2,6 +2,19 @@
 
 Notable changes to this project.
 
+## Unreleased
+
+### Added
+
+- `source_columns` reads selected columns from a wider CSV file.
+- `preview PLAN` prints a bounded sample of output rows and reject codes without writing anything.
+- `run PLAN --progress` reports processed and committed bytes on standard error.
+- `refresh PLAN` adds new partition files to a published collection without transforming the earlier ones again. Changed, removed, reordered or duplicate partitions are refused.
+
+### Changed
+
+- A failed pipeline prints a `hint:` line after its error code. Exit codes and the first line are unchanged.
+
 ## 0.1.0-alpha.2 - 2026-12-29
 
 ### Added

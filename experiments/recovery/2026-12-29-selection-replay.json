@@ -1,0 +1,28 @@
+{
+ "input_bytes": 811507192,
+ "rows": 1500000,
+ "parts": 7,
+ "output_bytes": 38735726,
+ "uninterrupted_seconds": 3.364,
+ "interrupted": {
+  "early": {
+   "committed_parts": 1,
+   "committed_offset": 134218280,
+   "uncommitted_input_bytes": 677288912,
+   "resume_seconds": 1.428
+  },
+  "half": {
+   "committed_parts": 3,
+   "committed_offset": 402654615,
+   "uncommitted_input_bytes": 408852577,
+   "resume_seconds": 1.24
+  },
+  "near_end": {
+   "committed_parts": 6,
+   "committed_offset": 805308639,
+   "uncommitted_input_bytes": 6198553,
+   "resume_seconds": 0.052
+  }
+ },
+ "verification_of_complete_run_seconds": 0.013
+}
