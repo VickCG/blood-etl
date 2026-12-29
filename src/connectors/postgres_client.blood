@@ -1,0 +1,111 @@
+namespace etl
+
+const MAX_CONNECTION_RETRIES: u64 = 3
+const INITIAL_BACKOFF_NS: i64 = 250_000_000
+
+bundle PostgresAccess = {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Net.Live, std.sys.Dns.Live,
+    std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, std.os.Libc
+}
+
+enum ServerAttempt<T> {
+    Done(T)
+    Lost
+    Refused
+}
+
+fn with_postgres<T>(work: (mut pg.Conn) -> Result<T, pg.Error>) -> T
+    needs { PostgresAccess } fails { ConnectorFailure, InvalidConnector } {
+    let config = postgres_config()?
+    let delay_ns = INITIAL_BACKOFF_NS
+    for attempt in 0..MAX_CONNECTION_RETRIES + 1 {
+        match attempt_postgres(config, work) {
+            .Done(value) => return value
+            .Refused => break
+            .Lost => {
+                if attempt == MAX_CONNECTION_RETRIES { break }
+                std.sys.Clock.sleep(std.time.Duration { ns: delay_ns })
+                delay_ns *= 2
+            }
+        }
+    }
+    fail ConnectorFailure {}
+}
+
+fn attempt_postgres<T>(config: pg.Config, work: (mut pg.Conn) -> Result<T, pg.Error>) -> ServerAttempt<T>
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random,
+        std.sys.TlsRoots, std.sys.Stdio, std.os.Libc } {
+    try {
+        let conn = open_connection(config)?
+        defer pg.Conn.close(move conn)
+        match move work(mut conn) {
+            .Ok(value) => .Done(value)
+            .Err(error) => classify_failure(error)
+        }
+    } catch {
+        e => classify_failure(e)
+    }
+}
+
+fn local_failure<T>() -> Result<T, pg.Error> {
+    .Err(.Config("a local transfer file could not be used"))
+}
+
+fn classify_failure<T>(error: pg.Error) -> ServerAttempt<T> needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("E_POSTGRES: ${describe_failure(error)}")
+    match error {
+        .Io(_) | .Closed => .Lost
+        .Server(refusal) => {
+            if is_lost_session(refusal.code) { .Lost } else { .Refused }
+        }
+        _ => .Refused
+    }
+}
+
+fn is_lost_session(sqlstate: str) -> bool {
+    std.text.starts_with(sqlstate, "08") || std.text.starts_with(sqlstate, "57P")
+}
+
+fn describe_failure(error: pg.Error) -> str {
+    match error {
+        .Server(refusal) => describe_refusal(refusal)
+        .Io(_) | .Closed => "the connection failed or was lost"
+        .Auth(_) => "authentication failed, check PGUSER and the password settings"
+        .Tls(reason) => "TLS failed, check the certificate and PGSSLMODE: $reason"
+        .Unsupported(reason) => "unsupported by the client: $reason"
+        .Config(reason) => reason.clone()
+        _ => "the client could not complete the request"
+    }
+}
+
+fn describe_refusal(refusal: pg.ServerError) -> str {
+    let text = "sqlstate=${refusal.code}"
+    if refusal.table != "" { text = "$text table=${refusal.table}" }
+    if refusal.column != "" { text = "$text column=${refusal.column}" }
+    if refusal.constraint != "" { text = "$text constraint=${refusal.constraint}" }
+    text
+}
+
+fn open_connection(config: pg.Config) -> pg.Conn
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random,
+        std.sys.TlsRoots, std.os.Libc }
+    fails { pg.Error } {
+    if !std.text.starts_with(config.host, "/") { return pg.connect(config)? }
+    let socket = dial_socket_file("${config.host}/.s.PGSQL.${config.port}")?
+    pg.connect_with_stream(config, move socket)?
+}
+
+fn dial_socket_file(path: str) -> pg.TcpTransport needs { std.os.Libc } fails { pg.Error } {
+    try {
+        pg.TcpTransport.new(std.os.unix_connect(path)?)
+    } catch {
+        std.os.Errno => { fail pg.Error.Io("connect") }
+    }
+}
+
+test "a refusal names schema objects and never the server message" {
+    let refusal = pg.ServerError { code: "23505", constraint: "stores_pkey", message: "secret" }
+    assert describe_refusal(refusal) == "sqlstate=23505 constraint=stores_pkey"
+    assert is_lost_session("57P01")
+    assert !is_lost_session("57014")
+}

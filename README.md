@@ -139,7 +139,7 @@ For document imports, extract fields from PDFs, images or Word documents with an
 | --- | --- | --- |
 | CSV and JSONL files | nothing | `run PLAN` |
 | SQLite | nothing, it is built in | `sqlite-load`, `sqlite-load-columns`, `sqlite-export` |
-| PostgreSQL | `psql` (tested with 16) | `pg-load`, `pg-load-columns`, `pg-export` |
+| PostgreSQL (tested with 16) | nothing in the development build. Alpha.2 needs `psql` | `pg-load`, `pg-load-columns`, `pg-export` |
 | Parquet | DuckDB CLI (tested with 1.4.3) | `parquet` |
 | Tables in Word `.docx` files, in the development build | nothing, it is built in | `docx-export` |
 
@@ -155,6 +155,9 @@ The table covers this branch. Commands marked **dev** are newer than alpha.2.
 | `preview PLAN` **dev** | Print a bounded sample of the output without writing anything |
 | `run PLAN` | Run or resume a pipeline or a job that loads a table. `--progress` **(dev)** reports on standard error |
 | `refresh PLAN` **dev** | [Add new monthly files](docs/refresh.md) to an export without redoing the old ones |
+| `check PLAN` **dev** | [Compare a job with its PostgreSQL table](docs/unified-pipeline.md#check-before-loading) without loading |
+| `verify PLAN` **dev** | [Reconcile loaded rows](docs/unified-pipeline.md#reconcile-after-loading) with the PostgreSQL table |
+| `pg-schema TABLE` **dev** | [Show the columns of a PostgreSQL table](docs/connectors.md#inspecting-a-table) |
 | `inspect DIR` | Show the checkpoint of an output directory |
 | `run INPUT.jsonl DIR` | Run the [legacy fixed-schema runner](docs/legacy-runner.md) |
 | `sqlite-load FILE DB`, `sqlite-export DB DIR` | Transfer to and from SQLite |

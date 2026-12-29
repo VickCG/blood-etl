@@ -142,7 +142,7 @@ The [same workflow run](https://github.com/VickCG/blood-etl/actions/runs/5246765
 
 The first run of this test, on commit c9a8c22, broke 7 pg-export trials. psql exits 0 after a write to its output fails. It stops fetching at the end of the current 64-row batch, so the pending file could have a gap followed by more rows. The export checked only that ids increased, published the file and moved the watermark past the gap. In a reproduction with 3,000 rows and one failed write, the run reported success with 123 rows and the following run brought the total to 2,995.
 
-The export now asks PostgreSQL, in the same snapshot, for the row count and byte length of the delta and publishes nothing unless the received file matches both. [connector_test.py](../tests/connector_test.py) drops a row, and separately two bytes inside a row, from the output of a psql that still exits 0. It failed before the change and passes after it.
+The export now asks PostgreSQL, in the same snapshot, for the row count and byte length of the delta and publishes nothing unless the received file matches both. [connector_test.py](../tests/connector_test.py) drops a row, and separately two bytes inside a row, from the output of a psql that still exits 0. It failed before the change and passes after it. Later builds replaced `psql` with a built-in client, and [postgres_client_test.py](../tests/postgres_client_test.py) cuts its connection in the middle of an export instead.
 
 A directory exported by an earlier build during a full or failing disk may already miss rows. Export it again into a new directory.
 

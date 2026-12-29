@@ -30,8 +30,10 @@ pub enum Attempt {
 }
 
 fn run_job_command(command: str, job: Job, meter: Meter) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks } {
+    needs { PostgresAccess, std.tasks.Tasks } {
     if command == "validate" { return emit_result(r#"{"valid":true}"#, 0) }
+    if command == "check" { return run_check_command([job.clone()]) }
+    if command == "verify" { return run_verify_command([job.clone()]) }
     match attempt_job(job, meter) {
         .Done(summary) => {
             let code: u8 = if summary.rejected > 0 { EXIT_REJECTS } else { 0 }
@@ -42,8 +44,10 @@ fn run_job_command(command: str, job: Job, meter: Meter) -> u8
 }
 
 fn run_streams_command(command: str, jobs: Vec<Job>, meter: Meter) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks } {
+    needs { PostgresAccess, std.tasks.Tasks } {
     if command == "validate" { return emit_result(r#"{"valid":true}"#, 0) }
+    if command == "check" { return run_check_command(jobs) }
+    if command == "verify" { return run_verify_command(jobs) }
     if !has_stream_root(jobs[0]) { return EXIT_FAILURE }
     let summaries: Vec<StreamSummary> = []
 
@@ -98,7 +102,7 @@ fn emit_result(result: str, code: u8) -> u8 needs { std.sys.Stdio } {
 }
 
 fn attempt_job(job: Job, meter: Meter) -> Attempt
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks } {
+    needs { PostgresAccess, std.tasks.Tasks } {
     try {
         .Done(execute_job(job, meter)?)
     } catch {
@@ -118,7 +122,7 @@ fn attempt_job(job: Job, meter: Meter) -> Attempt
 }
 
 fn execute_job(job: Job, meter: Meter) -> JobSummary
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks }
+    needs { PostgresAccess, std.tasks.Tasks }
     fails { Conflict, std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
     ensure_directory(job.state)?
     let lock = std.sys.Fs.open(job.state, .Read)?
@@ -127,6 +131,7 @@ fn execute_job(job: Job, meter: Meter) -> JobSummary
 
     let initial = new_load_state(job, target_identity(job.target)?)
     let state = restore_load_state(job.state, initial)?
+    if job.target.kind == "postgres" && state.parts == 0 { preflight_postgres(job)? }
     ensure_directory(job.pipeline.plan.directory)?
     let spec = RunSpec {
         pipeline: job.pipeline.clone(), blank_nulls: job.blank_nulls.clone(), source_columns: []

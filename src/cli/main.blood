@@ -17,14 +17,17 @@ fn print_result(result: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
 }
 
 fn run_command(command: str, path: str, meter: Meter) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks }
+    needs { PostgresAccess, std.tasks.Tasks }
     fails { InvalidPlan, Conflict, std.Malformed, std.sys.IoError, std.json.Bad } {
     if command == "inspect" {
         print_result(std.json.encode(read_progress("$path/manifest.json")?))?
         return 0
     }
     if command == "preview" { return run_preview_command(load_document(path)?)? }
-    if command != "validate" && command != "run" && command != "refresh" { return run_usage() }
+    let checks_table = command == "check" || command == "verify"
+    if !checks_table && command != "validate" && command != "run" && command != "refresh" {
+        return run_usage()
+    }
 
     let document = load_document(path)?
     let is_collection = command == "validate" && has_member(document, "partitions")?
@@ -37,6 +40,7 @@ fn run_command(command: str, path: str, meter: Meter) -> u8
     if has_member(document, "source")? {
         return run_job_command(command, parse_job(document)?, meter)
     }
+    if checks_table { return run_usage() }
     let spec = parse_plan(document)?
     if command == "validate" {
         print_result(r#"{"valid":true}"#)?
@@ -49,7 +53,7 @@ fn run_command(command: str, path: str, meter: Meter) -> u8
 }
 
 fn configured_command(command: str, path: str, meter: Meter) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks } {
+    needs { PostgresAccess, std.tasks.Tasks } {
     try {
         run_command(command, path, meter)?
     } catch {
@@ -81,6 +85,7 @@ fn run_usage() -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("Connectors: pg-export TABLE DIR | pg-load FILE TABLE | parquet FILE DIR")
     std.sys.Stdio.eprintln("SQLite: sqlite-export DB DIR | sqlite-load FILE DB")
     std.sys.Stdio.eprintln("Table columns: pg-load-columns FILE TABLE | sqlite-load-columns FILE DB TABLE")
+    std.sys.Stdio.eprintln("PostgreSQL: pg-schema TABLE | check PLAN | verify PLAN")
     std.sys.Stdio.eprintln("Word tables: docx-export FILE DIR TABLE")
     std.sys.Stdio.eprintln("Usage: blood-etl validate PLAN | preview PLAN | run PLAN [--progress]")
     std.sys.Stdio.eprintln("       blood-etl refresh PLAN [--progress] | inspect DIR | run INPUT.jsonl DIR")
@@ -104,9 +109,10 @@ fn legacy_command(source: str, directory: str) -> u8 needs { std.sys.Stdio, std.
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn main() -> u8 needs { PostgresAccess, std.sys.Process } {
     let arguments = std.os.args()
-    if arguments.len() >= 3 && is_connector(arguments[0]) { return run_connector(arguments) }
+    let is_transfer = arguments.len() >= 3 || (arguments.len() == 2 && arguments[0] == "pg-schema")
+    if is_transfer && is_connector(arguments[0]) { return run_connector(arguments) }
     let wants_progress = arguments.len() == 3 && arguments[2] == "--progress"
         && (arguments[0] == "run" || arguments[0] == "refresh")
     if arguments.len() == 2 || wants_progress {
