@@ -83,6 +83,12 @@ A later run of the final build, with the background sync and optional compressio
 
 The virtual disk read at 1.1 to 1.3 GB/s and wrote durably at about 490 MB/s, so a job that writes as much as it reads cannot reach 500 MB/s here. Sizes above 100 MB, other tools on this input and memory growth with size were not measured.
 
+## Benchmark on GitHub runners
+
+[The benchmark workflow](../.github/workflows/benchmark.yml) builds the checked out branch and a baseline branch, `dev` by default, and runs the workload suite with both on Ubuntu 24.04 and 26.04. Ubuntu 22.04 is left out because its runner lacks the Clang 16 that Blood needs. Push a branch named `bench/...` to start it, or use Run workflow on the Actions page. Each job puts its tables in the run summary and in annotations, and uploads them with a description of the machine. The `jsonl.zst` workload runs on the candidate only.
+
+Hosted runners are shared, so compare the two builds within one job. Do not compare MB/s between runners or with the tables above.
+
 ## Filtered CSV benchmark
 
 The job reads CSV, applies an equality filter on the [typed pipeline](typed-pipelines.md) and writes JSONL.

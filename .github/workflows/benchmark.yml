@@ -1,0 +1,128 @@
+name: Benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Branch to compare against
+        default: dev
+        type: string
+      size_mb:
+        description: CSV input size in MB
+        default: "1000"
+        type: choice
+        options: ["100", "1000"]
+      runs:
+        description: Runs of each workload
+        default: "5"
+        type: choice
+        options: ["5", "10"]
+  push:
+    branches: ["bench/**"]
+permissions:
+  contents: read
+env:
+  BLOOD_VERSION: 0.0.25
+  BLOOD_SHA256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+  BASELINE: ${{ inputs.baseline || 'dev' }}
+  SIZE_MB: ${{ inputs.size_mb || '1000' }}
+  RUNS: ${{ inputs.runs || '5' }}
+defaults:
+  run:
+    shell: bash
+jobs:
+  benchmark:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Blood
+        run: |
+          archive="$RUNNER_TEMP/blood.tar.gz"
+          curl -fsSL -o "$archive" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          echo "$BLOOD_SHA256  $archive" | sha256sum -c
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Install GNU time and zstd
+        run: sudo apt-get update && sudo apt-get install -y time zstd
+      - name: Build the candidate and the baseline
+        run: |
+          blood pkg fetch
+          blood build --release -o "$RUNNER_TEMP/etl-candidate"
+          git worktree add --detach "$RUNNER_TEMP/baseline" "origin/$BASELINE"
+          cd "$RUNNER_TEMP/baseline"
+          blood pkg fetch
+          blood build --release -o "$RUNNER_TEMP/etl-baseline"
+      - name: Let user scopes limit CPU and memory
+        run: |
+          sudo mkdir -p /etc/systemd/system/user@.service.d
+          printf '[Service]\nDelegate=cpu cpuset io memory pids\n' |
+              sudo tee /etc/systemd/system/user@.service.d/delegate.conf
+          sudo systemctl daemon-reload
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl restart "user@$(id -u).service"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: Check that the limits apply
+        run: |
+          limits=$(systemd-run --user --scope -q -p MemoryMax=512M -p MemorySwapMax=0 \
+              -p CPUQuota=100% sh -c 'group=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+              cat "$group/cpu.max" "$group/memory.max" "$group/memory.swap.max"')
+          echo "$limits"
+          test "$limits" = $'100000 100000\n536870912\n0'
+      - name: Record the machine
+        run: |
+          mkdir -p "$RUNNER_TEMP/report"
+          {
+              uname -r
+              lscpu | grep -E 'Model name|^CPU\(s\)'
+              free -h
+              df -h "$RUNNER_TEMP"
+              echo "durable write:"
+              dd if=/dev/zero of="$RUNNER_TEMP/probe" bs=1M count=512 conv=fsync 2>&1 | tail -1
+              rm "$RUNNER_TEMP/probe"
+          } | tee "$RUNNER_TEMP/report/machine.txt"
+      - name: Compare the two builds
+        run: |
+          shared=(b01-csv-csv b02-csv-jsonl b03-jsonl-jsonl b04-filter b05-trim b07-cast
+              b08-multi read-only)
+          python3 benchmarks/suite_benchmark.py "$RUNNER_TEMP/etl-baseline" \
+              "$RUNNER_TEMP/etl-candidate" --size-mb "$SIZE_MB" --runs "$RUNS" \
+              --work "$RUNNER_TEMP/suite" --report "$RUNNER_TEMP/report/compare.json" \
+              "${shared[@]/#/--workload=}" | tee "$RUNNER_TEMP/report/compare.txt"
+      - name: Measure compressed output
+        run: |
+          python3 benchmarks/suite_benchmark.py "$RUNNER_TEMP/etl-candidate" \
+              --size-mb "$SIZE_MB" --runs "$RUNS" --work "$RUNNER_TEMP/suite" \
+              --report "$RUNNER_TEMP/report/zstd.json" \
+              --workload=z02-csv-jsonl-zstd | tee "$RUNNER_TEMP/report/zstd.txt"
+      - name: Summarize
+        if: always()
+        run: |
+          shopt -s nullglob
+          for file in "$RUNNER_TEMP"/report/*.txt; do
+              printf '### %s\n```\n' "$(basename "$file" .txt)"
+              cat "$file"
+              printf '```\n'
+          done >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish the tables as annotations
+        if: always()
+        run: |
+          shopt -s nullglob
+          for file in "$RUNNER_TEMP"/report/*.txt; do
+              text=$(<"$file")
+              text=${text//'%'/%25}
+              text=${text//$'\n'/%0A}
+              echo "::notice title=$(basename "$file" .txt)::$text"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: benchmark-${{ matrix.runner }}
+          path: ${{ runner.temp }}/report
