@@ -23,7 +23,7 @@ Peak memory is the largest resident set of one process, as GNU time reports it. 
 
 ## Setup
 
-- An Ubuntu 24.04 Multipass virtual machine with 2 vCPUs, 4 GB of memory and kernel 6.8.0, on a macOS host shared with other work.
+- An Ubuntu 24.04 virtual machine with 2 vCPUs, 4 GB of memory and kernel 6.8.0, on a host that was not idle.
 - Each run in a systemd scope with one CPU, 512 MiB of memory and no swap. The page cache was dropped before every run, and the tool order rotated each round.
 - blood-etl built from commit 58efbc2 with Blood 0.0.25.
 - DuckDB 1.4.3 with `threads=1` and `memory_limit=384MB`.
@@ -38,7 +38,7 @@ Sling needed two adjustments. It flattens JSONL input only with `flatten` set, a
 - blood-etl makes each output part and checkpoint durable as it goes, about every 1 MiB. The other tools were not asked to. The reports also record the time of a `sync` after each run. Adding it raises DuckDB's medians by at most 1.1 s, and blood-etl remains 2 to 4.5 times slower.
 - Sling's result describes a local file to local file job. In a 20,000-row probe it made about one write call per output row. Nothing here measures its database transfers.
 - Times varied widely between runs, by up to 2.4 times between the fastest and slowest of one case. The host was not idle. Treat small differences as noise.
-- One Sling run of 1,635 s is excluded because the host slept during it. It was repeated, and the report keeps it under `excluded` with the reason.
+- One Sling run of 1,635 s is excluded because the host was suspended during it. It was repeated, and the report keeps it under `excluded` with the reason.
 - Where blood-etl spends its time has not been measured yet.
 
 Not covered: other data types, wide or deeply nested rows, more than one CPU, database sources, and the cost of resuming after an interruption. [Recovery](recovery.md) covers correctness after interruptions.

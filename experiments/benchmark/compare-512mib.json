@@ -359,7 +359,7 @@
    "rss_kib": 158108,
    "load_before": 1.3,
    "output_bytes": 527893651,
-   "reason": "the host computer slept during the run, so the wall time includes the pause"
+   "reason": "the host was suspended during the run, so the wall time includes the pause"
   }
  ]
 }
