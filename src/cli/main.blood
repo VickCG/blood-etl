@@ -87,6 +87,8 @@ fn run_usage() -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("Table columns: pg-load-columns FILE TABLE | sqlite-load-columns FILE DB TABLE")
     std.sys.Stdio.eprintln("PostgreSQL: pg-schema TABLE | check PLAN | verify PLAN")
     std.sys.Stdio.eprintln("Word tables: docx-export FILE DIR TABLE")
+    std.sys.Stdio.eprintln("File delivery: bundle JOB [--progress] | bundle-check JOB | bundle-status DIR")
+    std.sys.Stdio.eprintln("               bundle-preview JOB ROWS")
     std.sys.Stdio.eprintln("Usage: blood-etl validate PLAN | preview PLAN | run PLAN [--progress]")
     std.sys.Stdio.eprintln("       blood-etl refresh PLAN [--progress] | inspect DIR | run INPUT.jsonl DIR")
     EXIT_USAGE
@@ -113,6 +115,9 @@ pub fn main() -> u8 needs { PostgresAccess, std.sys.Process } {
     let arguments = std.os.args()
     let is_transfer = arguments.len() >= 3 || (arguments.len() == 2 && arguments[0] == "pg-schema")
     if is_transfer && is_connector(arguments[0]) { return run_connector(arguments) }
+    if arguments.len() >= 2 && is_delivery_command(arguments[0]) {
+        return run_delivery_command(arguments)
+    }
     let wants_progress = arguments.len() == 3 && arguments[2] == "--progress"
         && (arguments[0] == "run" || arguments[0] == "refresh")
     if arguments.len() == 2 || wants_progress {

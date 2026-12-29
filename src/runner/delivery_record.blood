@@ -1,0 +1,53 @@
+namespace etl
+
+pub struct RecordBuilder {
+    pub normalizer: Normalizer
+    pub folds_accents: bool
+}
+
+fn new_record_builder(folds_accents: bool) -> RecordBuilder {
+    RecordBuilder { normalizer: new_normalizer(), folds_accents: folds_accents }
+}
+
+fn candidate_json(store: Store) -> str {
+    let body = "{\"sourceRecordId\":${std.json.encode(store.source_record_id)}"
+    std.text.push(mut body, ",\"countryCode\":${std.json.encode(store.country_code)}")
+    std.text.push(mut body, ",\"name\":${std.json.encode(store.name)}")
+    std.text.push(mut body, ",\"address\":${std.json.encode(store.address)}")
+    if store.latitude is .Some(latitude) { std.text.push(mut body, ",\"latitude\":$latitude") }
+    if store.longitude is .Some(longitude) { std.text.push(mut body, ",\"longitude\":$longitude") }
+    std.text.push(mut body, "}")
+    body
+}
+
+fn keys_json(builder: RecordBuilder, store: Store) -> str {
+    let name = search_key(builder.normalizer, store.name)
+    let address = search_key(builder.normalizer, store.address)
+    let body = "{\"name\":${std.json.encode(name)},\"address\":${std.json.encode(address)}"
+    if builder.folds_accents {
+        let folded_name = strip_accents(builder.normalizer, name)
+        let folded_address = strip_accents(builder.normalizer, address)
+        std.text.push(mut body, ",\"nameFolded\":${std.json.encode(folded_name)}")
+        std.text.push(mut body, ",\"addressFolded\":${std.json.encode(folded_address)}")
+    }
+    std.text.push(mut body, "}")
+    body
+}
+
+fn observation_line(builder: RecordBuilder, store: Store, origin: RowOrigin) -> str {
+    let head = "{\"row\":${origin.row},\"evidenceRef\":${std.json.encode(origin.reference)}"
+    let candidate = candidate_json(store)
+    let keys = keys_json(builder, store)
+    "$head,\"candidate\":$candidate,\"keys\":$keys}"
+}
+
+pub struct RowOrigin {
+    pub row: u64
+    pub reference: str
+}
+
+fn refusal_line(origin: RowOrigin, code: str, field: Option<u64>) -> str {
+    let name = if field is .Some(column) { std.json.encode(store_field_name(column)) } else { "null" }
+    let head = "{\"row\":${origin.row},\"evidenceRef\":${std.json.encode(origin.reference)}"
+    "$head,\"code\":${std.json.encode(code)},\"field\":$name}"
+}

@@ -155,24 +155,6 @@ fn check_column_names(columns: Vec<Column>) fails { InvalidPlan } {
     if !targets.contains_str(KEY_COLUMN) { fail InvalidPlan {} }
 }
 
-fn check_keys(node: std.json.DocNode, allowed: Vec<str>) fails { InvalidPlan } {
-    if !node.is_object() { fail InvalidPlan {} }
-    let unused = index_keys(allowed)
-    let fields = node.fields()
-
-    while fields.next(node) is .Some(field) {
-        let name = field.key_str()
-        if unused.get_cloned_str(name) != .Some(true) { fail InvalidPlan {} }
-        unused.put(name.clone(), false)
-    }
-}
-
-fn index_keys(names: Vec<str>) -> Map<str, bool> {
-    let keys: Map<str, bool> = std.Map.new()
-    for index in 0..names.len() { keys.put(names[index].clone(), true) }
-    keys
-}
-
 fn require_member(node: std.json.DocNode, key: str)
     -> std.json.DocNode from { node } fails { InvalidPlan } {
     if node.get(key) is .Some(member) { return member }

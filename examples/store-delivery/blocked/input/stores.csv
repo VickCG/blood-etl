@@ -1,0 +1,5 @@
+store_code,country,store_name,address,lat,lng
+001,VN,Sample Tea,10 Example Street,,
+001,VN,Sample Tea,99 Another Street,,
+002,VN,Another Cafe,7 Unrelated Lane,,
+005,VN,   ,5 Blank Name Street,,

@@ -1,0 +1,122 @@
+namespace etl
+
+@derive(std.Json)
+pub struct FileDigest {
+    pub path: str
+    pub bytes: u64
+    pub sha256: str
+}
+
+@derive(std.Json)
+pub struct ManifestFiles {
+    pub parts: FileDigest
+    pub quality: FileDigest
+    pub summary: FileDigest
+}
+
+@derive(std.Json)
+pub struct Producer {
+    pub name: str
+    pub build: str
+}
+
+@derive(std.Json)
+pub struct Manifest {
+    pub contract_version: str
+    pub producer: Producer
+    pub run_id: str
+    pub attempt_id: str
+    pub sequence: u64
+    pub workspace_id: str
+    pub source_id: str
+    pub snapshot_id: str
+    pub mode: str
+    pub rules_version: str
+    pub baseline_id: Option<str>
+    pub decisions_version: Option<str>
+    pub job_sha256: str
+    pub input_sha256: str
+    pub plan_sha256: str
+    pub baseline_sha256: Option<str>
+    pub decisions_sha256: Option<str>
+    pub completion: str
+    pub files: ManifestFiles
+}
+
+fn baseline_id_of(job: DeliveryJob) -> Option<str> {
+    let .Some(baseline) = job.baseline else { return .None }
+    .Some(baseline.id.clone())
+}
+
+fn baseline_digest_of(job: DeliveryJob) -> Option<str> {
+    let .Some(baseline) = job.baseline else { return .None }
+    .Some(baseline.file.sha256.clone())
+}
+
+fn decisions_version_of(job: DeliveryJob) -> Option<str> {
+    let .Some(decisions) = job.decisions else { return .None }
+    .Some(decisions.version.clone())
+}
+
+fn decisions_digest_of(job: DeliveryJob) -> Option<str> {
+    let .Some(decisions) = job.decisions else { return .None }
+    .Some(decisions.file.sha256.clone())
+}
+
+fn build_manifest(job: DeliveryJob, rules_version: str, files: ManifestFiles) -> Manifest {
+    Manifest {
+        contract_version: CONTRACT_VERSION.clone(),
+        producer: Producer { name: "blood-etl", build: PRODUCER_BUILD.clone() },
+        run_id: job.identity.run_id.clone(), attempt_id: job.identity.attempt_id.clone(),
+        sequence: job.identity.sequence, workspace_id: job.identity.workspace_id.clone(),
+        source_id: job.identity.source_id.clone(), snapshot_id: job.identity.snapshot_id.clone(),
+        mode: job.mode.clone(), rules_version: rules_version.clone(),
+        baseline_id: baseline_id_of(job), decisions_version: decisions_version_of(job),
+        job_sha256: job.fingerprint.clone(), input_sha256: job.input.sha256.clone(),
+        plan_sha256: job.plan.sha256.clone(), baseline_sha256: baseline_digest_of(job),
+        decisions_sha256: decisions_digest_of(job), completion: "complete", files: files.clone()
+    }
+}
+
+fn write_delivery_file(root: str, name: str, content: std.bytes.Bytes)
+    -> FileDigest needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_durable("$root/$name", content.view_of(), .Stable)?
+    FileDigest { path: name.clone(), bytes: content.len(), sha256: hex_digest(content.view_of()) }
+}
+
+fn write_metadata(root: str, name: str, document: str)
+    -> FileDigest needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let content = std.bytes.Bytes.new()
+    content.push_str(document)
+    content.push_byte(NEWLINE)
+    if content.len() > MAX_METADATA_BYTES { fail DeliveryRefused { code: "E_LIMIT" } }
+    write_delivery_file(root, name, content)?
+}
+
+fn write_part_index(root: str, mode: str, entries: Vec<PartEntry>)
+    -> FileDigest needs { std.sys.Fs } fails { std.sys.IoError } {
+    let streams = delivered_streams(mode)
+    let content = std.bytes.Bytes.new()
+    for index in 0..streams.len() { push_stream_entries(mut content, entries, streams[index]) }
+    write_delivery_file(root, "parts.jsonl", content)?
+}
+
+fn push_stream_entries(mut content: std.bytes.Bytes, entries: Vec<PartEntry>, stream: str) {
+    for index in 0..entries.len() {
+        if entries[index].stream != stream { continue }
+        content.push_str(std.json.encode(entries[index].clone()))
+        content.push_byte(NEWLINE)
+    }
+}
+
+fn publish_delivery(facts: ReportFacts, rules_version: str)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let root = delivery_root(facts.job.directory)
+    let quality = write_metadata(root, "quality.json", std.json.encode(build_quality(facts)))?
+    let summary = write_metadata(root, "summary.json", std.json.encode(build_summary(facts)))?
+    let parts = write_part_index(root, facts.job.mode, facts.entries)?
+
+    let files = ManifestFiles { parts: parts, quality: quality, summary: summary }
+    let manifest = build_manifest(facts.job, rules_version, files)
+    let _ = write_metadata(root, "manifest.json", std.json.encode(manifest))?
+}

@@ -139,6 +139,27 @@ fn parse_fields(line: str, count: u64) -> Option<Vec<str>> fails { csv.Error, st
     .None
 }
 
+fn header_names(line: str, max_fields: u64) -> Option<Vec<str>> {
+    let parsed: Option<Option<Vec<str>>> = try parse_header(line, max_fields)
+    if parsed is .Some(names) { return names }
+    .None
+}
+
+fn parse_header(line: str, max_fields: u64)
+    -> Option<Vec<str>> fails { csv.Error, std.Malformed } {
+    let input = mask_record(line)
+    let options = csv.Options {
+        strict_quotes: true, max_fields_per_row: max_fields, max_field_bytes: MAX_RECORD_BYTES
+    }
+    let record = csv.OwnedRecord.new()
+
+    if csv.parse_record(input.view_of(), 0, options, 1, mut record)? is .Some(row) {
+        if row.next != input.len() { return .None }
+        return .Some(decode_fields(record)?)
+    }
+    .None
+}
+
 fn decode_fields(record: csv.OwnedRecord) -> Vec<str> fails { std.Malformed } {
     let values: Vec<str> = []
     for index in 0..record.len() {

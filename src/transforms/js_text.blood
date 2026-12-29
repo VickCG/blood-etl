@@ -1,0 +1,69 @@
+namespace etl
+
+const FIRST_SUPPLEMENTARY_CODE: u32 = 65_536
+
+fn is_script_space(code: u32) -> bool {
+    if code == 32 || (code >= 9 && code <= 13) || code == 160 { return true }
+    if code == 5760 || (code >= 8192 && code <= 8202) { return true }
+    if code == 8232 || code == 8233 || code == 8239 { return true }
+    code == 8287 || code == 12_288 || code == 65_279
+}
+
+fn code_points(text: str) -> Vec<u32> {
+    let codes: Vec<u32> = []
+    let at: u64 = 0
+    while at < std.text.len(text) {
+        codes.push(std.text.scalar_at(text, at))
+        at += std.text.decode_char(text, at).len
+    }
+    codes
+}
+
+fn text_of_codes(codes: Vec<u32>) -> str {
+    let text = ""
+    for index in 0..codes.len() { std.text.push_scalar(mut text, codes[index]) }
+    text
+}
+
+fn utf16_length(text: str) -> u64 {
+    let codes = code_points(text)
+    let length: u64 = 0
+    for index in 0..codes.len() {
+        length += if codes[index] >= FIRST_SUPPLEMENTARY_CODE { 2 } else { 1 }
+    }
+    length
+}
+
+fn trim_script_spaces(text: str) -> str {
+    let codes = code_points(text)
+    let from: u64 = 0
+    while from < codes.len() && is_script_space(codes[from]) { from += 1 }
+    let to = codes.len()
+    while to > from && is_script_space(codes[to - 1]) { to -= 1 }
+    let kept: Vec<u32> = []
+    for index in from..to { kept.push(codes[index]) }
+    text_of_codes(kept)
+}
+
+fn collapse_script_spaces(text: str) -> str {
+    let codes = code_points(text)
+    let collapsed = ""
+    let is_pending_space = false
+    for index in 0..codes.len() {
+        if is_script_space(codes[index]) {
+            is_pending_space = collapsed != ""
+            continue
+        }
+        if is_pending_space { std.text.push(mut collapsed, " ") }
+        is_pending_space = false
+        std.text.push_scalar(mut collapsed, codes[index])
+    }
+    collapsed
+}
+
+test "script trim and length follow JavaScript" {
+    assert trim_script_spaces("\u{feff}\u{a0} a b \u{3000}\t") == "a b"
+    assert trim_script_spaces(" \t\n") == ""
+    assert utf16_length("a\u{1f375}é") == 4
+    assert collapse_script_spaces("  12   Lý\u{a0}\tBôn ") == "12 Lý Bôn"
+}

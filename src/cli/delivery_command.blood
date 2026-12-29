@@ -1,0 +1,103 @@
+namespace etl
+
+const DELIVERY_PLAN_HINT: str = "hint: the job or its plan breaks the delivery contract"
+const DELIVERY_REFUSAL_HINT: str = "hint: no delivery was published. See docs/file-exchange.md for this code"
+
+fn is_delivery_command(command: str) -> bool {
+    if command == "bundle" || command == "bundle-check" { return true }
+    command == "bundle-status" || command == "bundle-preview"
+}
+
+fn has_delivery_arguments(arguments: Vec<str>) -> bool {
+    let command = arguments[0].clone()
+    if command == "bundle" {
+        return arguments.len() == 2 || (arguments.len() == 3 && arguments[2] == "--progress")
+    }
+    if command == "bundle-preview" { return arguments.len() == 3 }
+    arguments.len() == 2
+}
+
+fn read_job_file(path: str)
+    -> DeliveryJob needs { std.sys.Fs }
+    fails { InvalidPlan } {
+    try {
+        let text = read_bounded_text(path, MAX_PLAN_BYTES)?
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_str(text)
+        parse_delivery_job(text, hex_digest(bytes.view_of()))?
+    } catch {
+        _ => { fail InvalidPlan {} }
+    }
+}
+
+fn load_request(path: str, shows_progress: bool)
+    -> DeliveryRequest needs { std.sys.Fs }
+    fails { InvalidPlan, std.sys.IoError, DeliveryRefused } {
+    let job = read_job_file(path)?
+    let _ = verify_file(job, job.plan, "E_PLAN_DIGEST")?
+    let mapping = parse_mapping(load_document(attempt_path(job, job.plan))?)?
+    DeliveryRequest { job: job, mapping: mapping, shows_progress: shows_progress }
+}
+
+fn publish_request(path: str, shows_progress: bool)
+    -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock }
+    fails {
+        InvalidPlan, std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused
+    } {
+    let request = load_request(path, shows_progress)?
+    run_delivery(request)?
+    let result = verify_delivery(request.job)?
+    print_result(std.json.encode(result))?
+    if result.counts.rejected > 0 { EXIT_REJECTS } else { 0 }
+}
+
+fn preview_limit(text: str) -> u64 fails { InvalidPlan } {
+    let parsed: Option<u64> = try std.num.parse_u64(text)
+    let .Some(limit) = parsed else { fail InvalidPlan {} }
+    if limit == 0 || limit > MAX_PREVIEW_ROWS { fail InvalidPlan {} }
+    limit
+}
+
+fn dispatch_delivery(arguments: Vec<str>)
+    -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock }
+    fails {
+        InvalidPlan, std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused
+    } {
+    let command = arguments[0].clone()
+    let target = arguments[1].clone()
+    if command == "bundle" { return publish_request(target, arguments.len() == 3)? }
+    if command == "bundle-status" {
+        print_result(std.json.encode(read_attempt_status(target)?))?
+        return 0
+    }
+    if command == "bundle-check" {
+        print_result(std.json.encode(check_delivery(load_request(target, false)?)?))?
+        return 0
+    }
+    let limit = preview_limit(arguments[2])?
+    print_result(preview_delivery(load_request(target, false)?, limit)?)?
+    0
+}
+
+fn refuse_delivery(code: str) -> u8 needs { std.sys.Stdio } {
+    report_failure("$code: delivery refused", DELIVERY_REFUSAL_HINT)
+    EXIT_FAILURE
+}
+
+fn run_delivery_command(arguments: Vec<str>)
+    -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    if !has_delivery_arguments(arguments) { return run_usage() }
+    try {
+        dispatch_delivery(arguments)?
+    } catch {
+        InvalidPlan => {
+            report_failure("E_PLAN: invalid delivery job", DELIVERY_PLAN_HINT)
+            EXIT_USAGE
+        }
+        DeliveryRefused { code } => refuse_delivery(code),
+        std.sys.IoError => refuse_delivery("E_IO"),
+        std.Malformed => refuse_delivery("E_SOURCE_ENCODING"),
+        Conflict => refuse_delivery("E_SOURCE"),
+        std.json.Bad => refuse_delivery("E_STATE")
+    }
+}

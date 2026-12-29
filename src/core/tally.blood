@@ -1,0 +1,25 @@
+namespace etl
+
+@derive(std.Json)
+pub struct Tally {
+    pub unique_keys: u64
+    pub duplicate_members: u64
+    pub duplicate_keys: u64
+    pub conflict_keys: u64
+    pub added: u64
+    pub changed: u64
+    pub missing: u64
+    pub unchanged: u64
+    pub conflict: u64
+    pub formatting_only: u64
+    pub review: u64
+    pub baseline_records: u64
+}
+
+fn empty_tally() -> Tally {
+    Tally {
+        unique_keys: 0, duplicate_members: 0, duplicate_keys: 0, conflict_keys: 0,
+        added: 0, changed: 0, missing: 0, unchanged: 0, conflict: 0,
+        formatting_only: 0, review: 0, baseline_records: 0
+    }
+}

@@ -1,0 +1,61 @@
+namespace etl
+
+@derive(std.Json)
+pub struct AttemptStatus {
+    pub state: str
+    pub phase: Option<str>
+    pub committed_bytes: u64
+    pub input_bytes: u64
+    pub rows: u64
+    pub manifest_sha256: Option<str>
+}
+
+fn is_attempt_locked(directory: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lock = std.sys.Fs.open(directory, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let locked: Option<()> = try std.sys.Fs.lock(lock, .SharedNonBlocking)
+    locked is .None
+}
+
+fn published_digest(directory: str)
+    -> Option<str> needs { std.sys.Fs }
+    fails { std.sys.IoError, DeliveryRefused } {
+    let path = manifest_path(directory)
+    if !std.sys.Fs.exists(path)? { return .None }
+    let (digest, bytes) = sha256_file(path, MAX_METADATA_BYTES)?
+    .Some(digest)
+}
+
+fn saved_progress(directory: str)
+    -> Option<Checkpoint> needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, DeliveryRefused } {
+    if !std.sys.Fs.exists(checkpoint_path(directory))? { return .None }
+    .Some(read_checkpoint(directory)?)
+}
+
+priv fn state_name(is_locked: bool, is_published: bool, has_checkpoint: bool) -> str {
+    if is_locked { return "running" }
+    if is_published { return "published" }
+    if has_checkpoint { return "interrupted" }
+    "absent"
+}
+
+fn read_attempt_status(directory: str)
+    -> AttemptStatus needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, DeliveryRefused } {
+    let is_locked = is_attempt_locked(directory)?
+    let digest = published_digest(directory)?
+    let saved = saved_progress(directory)?
+    let state = state_name(is_locked, digest is .Some(_), saved is .Some(_))
+    let status = AttemptStatus {
+        state: state, phase: .None, committed_bytes: 0, input_bytes: 0, rows: 0,
+        manifest_sha256: digest
+    }
+    if saved is .Some(checkpoint) {
+        status.phase = .Some(checkpoint.phase.clone())
+        status.committed_bytes = checkpoint.offset
+        status.input_bytes = checkpoint.input_bytes
+        status.rows = checkpoint.counts.input
+    }
+    status
+}

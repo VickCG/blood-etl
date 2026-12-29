@@ -1,0 +1,74 @@
+namespace etl
+
+const BASIS_POINTS: u64 = 10_000
+const BASIS_POINTS_PER_PERCENT: u64 = 100
+
+pub struct QualityFacts {
+    pub is_comparison: bool
+    pub coverage_is_complete: bool
+    pub allows_empty: bool
+    pub has_baseline: bool
+    pub counts: IngestCounts
+    pub tally: Tally
+    pub thresholds: Thresholds
+}
+
+fn share_basis_points(part: u64, whole: u64) -> u64 {
+    if whole == 0 { return 0 }
+    part * BASIS_POINTS / whole
+}
+
+fn decline_basis_points(previous: u64, current: u64) -> u64 {
+    if current >= previous { return 0 }
+    share_basis_points(previous - current, previous)
+}
+
+fn is_approved_empty(facts: QualityFacts) -> bool {
+    facts.allows_empty && facts.coverage_is_complete && facts.counts.input == 0
+}
+
+fn has_sharp_decline(facts: QualityFacts) -> bool {
+    if !facts.has_baseline || is_approved_empty(facts) { return false }
+    let previous = facts.tally.baseline_records
+    let decline = decline_basis_points(previous, facts.tally.unique_keys)
+    decline > facts.thresholds.max_decline_percent * BASIS_POINTS_PER_PERCENT
+}
+
+fn has_high_rejects(facts: QualityFacts) -> bool {
+    let share = share_basis_points(facts.counts.rejected, facts.counts.input)
+    share > facts.thresholds.max_reject_percent * BASIS_POINTS_PER_PERCENT
+}
+
+fn has_low_coordinates(facts: QualityFacts) -> bool {
+    let .Some(minimum) = facts.thresholds.min_gps_percent else { return false }
+    let located = facts.counts.valid - facts.counts.unlocated
+    share_basis_points(located, facts.counts.valid) < minimum * BASIS_POINTS_PER_PERCENT
+}
+
+fn push_reason(mut reasons: Vec<str>, code: str, applies: bool) {
+    if applies { reasons.push(code.clone()) }
+}
+
+fn gate_reasons(facts: QualityFacts) -> Vec<str> {
+    let reasons: Vec<str> = []
+    let is_unexplained_empty = facts.counts.valid == 0 && !is_approved_empty(facts)
+    let lacks_baseline = facts.is_comparison && !facts.has_baseline
+
+    push_reason(mut reasons, "INCOMPLETE_COVERAGE", !facts.coverage_is_complete)
+    push_reason(mut reasons, "CONFLICTING_KEYS", facts.tally.conflict_keys > 0)
+    push_reason(mut reasons, "DUPLICATE_KEYS", facts.tally.duplicate_keys > 0)
+    push_reason(mut reasons, "EMPTY_INPUT", is_unexplained_empty)
+    push_reason(mut reasons, "SHARP_DECLINE", has_sharp_decline(facts))
+    push_reason(mut reasons, "NO_BASELINE", lacks_baseline)
+    push_reason(mut reasons, "REJECT_RATE", has_high_rejects(facts))
+    push_reason(mut reasons, "LOW_GPS_COVERAGE", has_low_coordinates(facts))
+    push_reason(mut reasons, "REVIEW_REQUIRED", facts.tally.review > 0)
+    reasons
+}
+
+test "a shrinking feed reports its exact drop" {
+    assert decline_basis_points(1250, 320) == 7440
+    assert decline_basis_points(0, 5) == 0
+    assert decline_basis_points(3, 4) == 0
+    assert share_basis_points(1, 3) == 3333
+}

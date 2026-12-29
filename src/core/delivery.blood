@@ -1,0 +1,115 @@
+namespace etl
+
+const CONTRACT_VERSION: str = "1.0"
+const PRODUCER_BUILD: str = "blood-etl delivery 1"
+const DELIVERY_JOB_VERSION: u64 = 1
+const SNAPSHOT_PLAN_VERSION: u64 = 1
+const CHECKPOINT_VERSION: u64 = 1
+const DELIVERY_PART_BYTES: u64 = 4_194_304
+const MAX_SNAPSHOT_BYTES: u64 = 1_073_741_824
+const MAX_METADATA_BYTES: u64 = 65_536
+const MAX_DELIVERED_LINE_BYTES: u64 = 1_048_576
+const MAX_CHECKPOINT_BYTES: u64 = 1_048_576
+const MAX_STREAM_PARTS: u64 = 1024
+const MAX_PREVIEW_ROWS: u64 = 20
+const STORE_FIELD_COUNT: u64 = 6
+const REQUIRED_STORE_FIELDS: u64 = 4
+
+pub struct DeliveryRefused {
+    pub code: str
+}
+
+pub struct FileRef {
+    pub path: str
+    pub sha256: str
+}
+
+pub struct Baseline {
+    pub id: str
+    pub file: FileRef
+}
+
+pub struct Decisions {
+    pub version: str
+    pub file: FileRef
+}
+
+@derive(std.Json, Copy)
+pub struct Thresholds {
+    pub max_decline_percent: u64
+    pub max_reject_percent: u64
+    pub min_gps_percent: Option<u64>
+}
+
+pub struct DeliveryIdentity {
+    pub run_id: str
+    pub attempt_id: str
+    pub sequence: u64
+    pub workspace_id: str
+    pub source_id: str
+    pub snapshot_id: str
+}
+
+pub struct DeliveryJob {
+    pub mode: str
+    pub identity: DeliveryIdentity
+    pub directory: str
+    pub plan: FileRef
+    pub input: FileRef
+    pub evidence_prefix: str
+    pub coverage: str
+    pub allow_empty: bool
+    pub baseline: Option<Baseline>
+    pub decisions: Option<Decisions>
+    pub thresholds: Thresholds
+    pub fingerprint: str
+}
+
+pub struct Mapping {
+    pub rules_version: str
+    pub format: str
+    pub columns: Vec<str>
+    pub ignores_extra_columns: bool
+    pub folds_accents: bool
+}
+
+@derive(std.Json)
+pub struct PartEntry {
+    pub stream: str
+    pub ordinal: u64
+    pub path: str
+    pub bytes: u64
+    pub rows: u64
+    pub sha256: str
+}
+
+@derive(std.Json, Copy)
+pub struct IngestCounts {
+    pub input: u64
+    pub valid: u64
+    pub rejected: u64
+    pub filtered: u64
+    pub unlocated: u64
+}
+
+@derive(std.Json)
+pub struct Checkpoint {
+    pub version: u64
+    pub fingerprint: str
+    pub phase: str
+    pub offset: u64
+    pub input_bytes: u64
+    pub counts: IngestCounts
+    pub parts: Vec<PartEntry>
+}
+
+fn store_field_name(index: u64) -> str {
+    match index {
+        0 => "sourceRecordId",
+        1 => "countryCode",
+        2 => "name",
+        3 => "address",
+        4 => "latitude",
+        _ => "longitude",
+    }
+}

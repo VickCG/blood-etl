@@ -1,0 +1,101 @@
+namespace etl
+
+pub struct Ingest {
+    pub directory: str
+    pub evidence_prefix: str
+    pub reader: SourceReader
+    pub builder: RecordBuilder
+    pub candidates: StreamWriter
+    pub rejected: StreamWriter
+    pub checkpoint: Checkpoint
+    pub shows_progress: bool
+}
+
+fn new_ingest(job: DeliveryJob, mapping: Mapping, checkpoint: Checkpoint) -> Ingest {
+    let root = delivery_root(job.directory)
+    let parts = checkpoint.parts.clone()
+    Ingest {
+        directory: job.directory.clone(), evidence_prefix: job.evidence_prefix.clone(),
+        reader: SourceReader { cursor: new_cursor(0), mapping: mapping.clone(), positions: [], width: 0 },
+        builder: new_record_builder(mapping.folds_accents),
+        candidates: new_stream_writer(root, "candidates", count_stream_parts(parts, "candidates")),
+        rejected: new_stream_writer(root, "rejected", count_stream_parts(parts, "rejected")),
+        checkpoint: checkpoint.clone(), shows_progress: false
+    }
+}
+
+fn row_origin(ingest: Ingest) -> RowOrigin {
+    let row = ingest.checkpoint.counts.input
+    RowOrigin { row: row, reference: "${ingest.evidence_prefix}-$row" }
+}
+
+fn refuse_row(mut ingest: Ingest, code: str, field: Option<u64>) fails { DeliveryRefused } {
+    let line = refusal_line(row_origin(ingest), code, field)
+    push_stream_line(mut ingest.rejected, line)?
+    ingest.checkpoint.counts.rejected += 1
+}
+
+fn accept_row(mut ingest: Ingest, store: Store) fails { DeliveryRefused } {
+    let line = observation_line(ingest.builder, store, row_origin(ingest))
+    push_stream_line(mut ingest.candidates, line)?
+    ingest.checkpoint.counts.valid += 1
+    if store.latitude is .None { ingest.checkpoint.counts.unlocated += 1 }
+}
+
+fn take_row(mut ingest: Ingest, row: SourceRow) fails { DeliveryRefused } {
+    ingest.checkpoint.counts.input += 1
+    match row {
+        .Broken(code) => { refuse_row(mut ingest, code, .None)? }
+        .Values(values) => { take_values(mut ingest, values)? }
+    }
+}
+
+fn take_values(mut ingest: Ingest, values: Vec<RawValue>) fails { DeliveryRefused } {
+    match try validate_store(values) {
+        .Ok(store) => { accept_row(mut ingest, store)? }
+        .Err(refusal) => { refuse_row(mut ingest, refusal.code, .Some(refusal.column))? }
+    }
+}
+
+fn commit_segment(mut ingest: Ingest)
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, DeliveryRefused } {
+    seal_stream_part(mut ingest.candidates, mut ingest.checkpoint.parts)?
+    seal_stream_part(mut ingest.rejected, mut ingest.checkpoint.parts)?
+    ingest.checkpoint.offset = ingest.reader.cursor.offset
+    save_checkpoint(ingest.directory, ingest.checkpoint)?
+    report_delivery_progress(ingest)
+}
+
+fn report_delivery_progress(ingest: Ingest) needs { std.sys.Stdio } {
+    if !ingest.shows_progress { return }
+    let offset = ingest.checkpoint.offset
+    let counts = "total=${ingest.checkpoint.input_bytes} rows=${ingest.checkpoint.counts.input}"
+    std.sys.Stdio.eprintln("progress: processed=$offset committed=$offset $counts eta_seconds=unknown")
+}
+
+fn resume_reader(input: std.os.Fd, mut ingest: Ingest)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    let offset = ingest.checkpoint.offset
+    ingest.reader = open_source(input, ingest.reader.mapping, offset)?
+    let root = delivery_root(ingest.directory)
+    verify_listed_parts(root, ingest.checkpoint.parts)?
+    remove_unlisted_parts(root, "candidates", ingest.checkpoint.parts)?
+    remove_unlisted_parts(root, "rejected", ingest.checkpoint.parts)?
+}
+
+fn ingest_source(input: std.os.Fd, mut ingest: Ingest)
+    needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    resume_reader(input, mut ingest)?
+
+    while next_source_row(input, mut ingest.reader)? is .Some(row) {
+        take_row(mut ingest, row)?
+        if is_part_full(ingest.candidates) || is_part_full(ingest.rejected) {
+            commit_segment(mut ingest)?
+        }
+    }
+
+    ingest.checkpoint.phase = PHASE_ANALYZE.clone()
+    commit_segment(mut ingest)?
+}

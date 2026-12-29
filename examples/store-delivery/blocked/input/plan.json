@@ -1,0 +1,1 @@
+{"version": 1, "rules_version": "stores-1", "format": "csv", "columns": {"sourceRecordId": "store_code", "countryCode": "country", "name": "store_name", "address": "address", "latitude": "lat", "longitude": "lng"}, "extra_columns": "reject", "fold_accents": true}

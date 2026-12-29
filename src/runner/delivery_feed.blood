@@ -1,0 +1,120 @@
+namespace etl
+
+const MAX_BASELINE_REFERENCE_BYTES: u64 = 256
+
+fn baseline_refused() -> DeliveryRefused { DeliveryRefused { code: "E_BASELINE" } }
+
+fn member_text(node: std.json.DocNode, key: str) -> str {
+    let .Some(member) = node.get(key) else { return "" }
+    if member.as_str() is .Some(text) { return text.clone() }
+    std.text.from_utf8_lossy(member.raw_bytes())
+}
+
+fn member_node(node: std.json.DocNode, key: str)
+    -> std.json.DocNode from { node } fails { DeliveryRefused } {
+    let .Some(member) = node.get(key) else { fail DeliveryRefused { code: "E_STATE" } }
+    member
+}
+
+fn parse_view(record: str) -> EntityView fails { std.json.Bad, DeliveryRefused } {
+    let document = std.json.Doc.parse(record)?
+    let root = document.root()
+    let candidate = member_node(root, "candidate")?
+    let keys = member_node(root, "keys")?
+    let .Some(row) = member_node(root, "row")?.as_u64() else {
+        fail DeliveryRefused { code: "E_STATE" }
+    }
+
+    EntityView {
+        row: row,
+        reference: member_text(root, "evidenceRef"),
+        candidate: std.text.from_utf8_lossy(candidate.raw_bytes()),
+        id: member_text(candidate, "sourceRecordId"),
+        country: member_text(candidate, "countryCode"),
+        name: member_text(candidate, "name"),
+        address: member_text(candidate, "address"),
+        latitude: member_text(candidate, "latitude"),
+        longitude: member_text(candidate, "longitude"),
+        name_key: member_text(keys, "name"),
+        address_key: member_text(keys, "address")
+    }
+}
+
+fn sort_candidate_part(path: str, mut sorter: Sorter)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    let input = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move input)
+    let cursor = new_cursor(0)
+
+    while next_record(input, mut cursor, "jsonl")? is .Some(record) {
+        let view = parse_view(record)?
+        push_sorted(mut sorter, sort_line(view.id, view.row, record))?
+    }
+}
+
+fn sort_candidates(root: str, entries: Vec<PartEntry>, mut sorter: Sorter)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    for index in 0..entries.len() {
+        if entries[index].stream != "candidates" { continue }
+        sort_candidate_part("$root/${entries[index].path}", mut sorter)?
+    }
+}
+
+fn baseline_values(candidate: std.json.DocNode) -> Vec<RawValue> {
+    let values: Vec<RawValue> = []
+    for index in 0..STORE_FIELD_COUNT {
+        values.push(json_column(candidate, store_field_name(index)))
+    }
+    values
+}
+
+fn baseline_store(root: std.json.DocNode) -> Store fails { InvalidPlan, DeliveryRefused } {
+    check_record_members(root)?
+    let candidate = member_node(root, "candidate")?
+    check_keys(candidate, [
+        "sourceRecordId", "countryCode", "name", "address", "latitude", "longitude"
+    ])?
+    let found: Option<Store> = try validate_store(baseline_values(candidate))
+    let .Some(store) = found else { fail baseline_refused() }
+    store
+}
+
+fn check_record_members(root: std.json.DocNode) fails { InvalidPlan, DeliveryRefused } {
+    check_keys(root, ["ref", "candidate"])?
+    let reference = member_text(root, "ref")
+    if reference == "" || std.text.len(reference) > MAX_BASELINE_REFERENCE_BYTES {
+        fail baseline_refused()
+    }
+}
+
+fn baseline_observation(record: str, position: u64, builder: RecordBuilder)
+    -> (str, str) fails { DeliveryRefused } {
+    try {
+        let document = std.json.Doc.parse(record)?
+        let root = document.root()
+        let store = baseline_store(root)?
+        let origin = RowOrigin { row: position, reference: member_text(root, "ref") }
+        (store.source_record_id.clone(), observation_line(builder, store, origin))
+    } catch {
+        std.json.Bad => { fail baseline_refused() }
+        InvalidPlan => { fail baseline_refused() }
+        DeliveryRefused { code } => { fail baseline_refused() }
+    }
+}
+
+fn sort_baseline(path: str, builder: RecordBuilder, mut sorter: Sorter)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    let input = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move input)
+    let cursor = new_cursor(0)
+    let position: u64 = 0
+
+    while next_record(input, mut cursor, "jsonl")? is .Some(record) {
+        position += 1
+        let (id, line) = baseline_observation(record, position, builder)?
+        push_sorted(mut sorter, sort_line(id, position, line))?
+    }
+}
