@@ -1,0 +1,52 @@
+namespace site
+
+pub fn render_advantages() -> html.Html fails { html.Error } {
+    let cards = render_advantage_cards()?
+    let choice = render_choice()?
+    html.strict"""
+        <section class="band" id="advantages" aria-labelledby="advantages-title">
+        <div class="wrap">
+        <p class="kicker">Why Blood ETL</p>
+        <h2 id="advantages-title">Small enough to run anywhere. Strict enough to trust.</h2>
+        <ul class="cards">$cards</ul>
+        $choice
+        </div>
+        </section>
+        """?
+}
+
+fn render_advantage_cards() -> html.Html fails { html.Error } {
+    html.strict"""
+        <li><h3>Flat, tiny memory</h3><p>About 5 MiB peak RSS on 100 MB and on 1 GB inputs. It runs beside your application or in a small container.</p></li>
+        <li><h3>Resume, do not restart</h3><p>Each part is durable before the checkpoint moves. After a crash, the same command continues where it committed.</p></li>
+        <li><h3>One executable</h3><p>No runtime, service or cluster to install. File pipelines and SQLite need nothing else.</p></li>
+        <li><h3>Exact types</h3><p><code>decimal</code> keeps every digit. Null, empty string, zero and a missing field stay distinct.</p></li>
+        <li><h3>Bad rows do not stop the run</h3><p>They go to a reject file with a row number and code, without copying their content.</p></li>
+        <li><h3>Refuses before it corrupts</h3><p>A changed input, plan or committed output stops the resume. Nothing is silently overwritten.</p></li>
+        """?
+}
+
+fn render_choice() -> html.Html fails { html.Error } {
+    html.strict"""
+        <div class="choice">
+        <div class="pick">
+        <h3>Choose Blood ETL when</h3>
+        <ul>
+        <li>the same file job runs again and again, unattended</li>
+        <li>memory is tight or shared with other work</li>
+        <li>an interrupted job must continue, not start over</li>
+        <li>rejected rows have to be accounted for</li>
+        </ul>
+        </div>
+        <div>
+        <h3>Choose DuckDB when</h3>
+        <ul>
+        <li>you need SQL, joins or aggregations</li>
+        <li>you are exploring data interactively</li>
+        <li>you read formats Blood ETL does not, such as Parquet</li>
+        <li>you want macOS, Windows or ARM builds</li>
+        </ul>
+        </div>
+        </div>
+        """?
+}

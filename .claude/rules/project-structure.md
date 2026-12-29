@@ -20,6 +20,7 @@ Apply when adding, moving, naming or splitting any file. `python3 scripts/check_
 | docs | User contracts and the engineering guide |
 | experiments | Raw benchmark and recovery results. Product code never imports them |
 | scripts | Repository checks, their tests and release packaging |
+| site | The landing page: its own Blood package, assets and build script. It and the command line cannot use each other |
 
 The repository root holds only the package manifest and project documents. Do not add source, test or data files there.
 
@@ -45,6 +46,7 @@ When a lower layer needs something from a higher one, move the shared definition
 - A rule about what a plan may contain goes in config.
 - A new external system goes in its own file in connectors. It does not reach into runner.
 - A new command is dispatched in cli and implemented in its layer.
+- Anything for the landing page goes in site. It follows the Blood conventions but not the layers of src.
 - Errors and limits live in core when layers share them, and in the layer's own errors.blood or beside their user when not.
 
 ## Files and names

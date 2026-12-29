@@ -1,0 +1,85 @@
+namespace site
+
+@derive(Copy)
+struct Span {
+    from: u64
+    to: u64
+}
+
+pub fn highlight(code: str) -> html.Html fails { html.Error } {
+    let out = ""
+    let position: u64 = 0
+    while position < code.len() {
+        let end = find_token_end(code, position)
+        out.push(render_token(code, Span { from: position, to: end })?.as_str())
+        position = end
+    }
+    html.Html.raw_trusted(out)
+}
+
+fn find_token_end(code: str, from: u64) -> u64 {
+    let first = code.byte(from)
+    if first == '"' { return find_quote_end(code, from + 1) }
+    if is_delimiter(first) || first == ':' { return from + 1 }
+    for position in from + 1..code.len() {
+        if is_delimiter(code.byte(position)) || code.byte(position) == '"' { return position }
+    }
+    code.len()
+}
+
+fn find_quote_end(code: str, from: u64) -> u64 {
+    for position in from..code.len() {
+        if code.byte(position) == '"' { return position + 1 }
+    }
+    code.len()
+}
+
+fn is_delimiter(byte: u8) -> bool {
+    byte == ' ' || byte == '\n' || byte == ',' || byte == '{' || byte == '}'
+}
+
+fn render_token(code: str, span: Span) -> html.Html fails { html.Error } {
+    let text = code[span.from..span.to].clone()
+    let is_before_colon = span.to < code.len() && code.byte(span.to) == ':'
+    let class = classify(text, is_before_colon)
+    if class.is_empty() { return html.Html.raw_trusted(html.escape_text(text)) }
+    html.strict"<span class=\"$class\">$text</span>"?
+}
+
+fn classify(text: str, is_before_colon: bool) -> str {
+    if text.starts_with("\"") {
+        return if is_before_colon { "tok-key" } else { "tok-string" }
+    }
+    if text.len() > 1 && text.ends_with(":") { return "tok-key" }
+    if is_literal(text) { return "tok-literal" }
+    if is_command(text) { return "tok-command" }
+    if is_punctuation(text) { return "tok-punct" }
+    ""
+}
+
+fn is_literal(text: str) -> bool {
+    if text == "true" || text == "false" || text == "null" { return true }
+    if text.len() > 1 && text.starts_with("-") { return true }
+    (try std.num.parse_f64(text)).is_ok()
+}
+
+fn is_command(text: str) -> bool {
+    let commands: Vec<str> = [
+        "cd", "mkdir", "cat", "curl", "tar", "sha256sum", "../../blood-etl",
+    ]
+    commands.contains(text)
+}
+
+fn is_punctuation(text: str) -> bool {
+    let marks: Vec<str> = ["{", "}", ",", ":", "-", "&&"]
+    marks.contains(text)
+}
+
+test "marks tokens without changing the text" {
+    let marked = highlight("{\"a\":1.5} - x: true")?
+    assert marked.as_str().contains("<span class=\"tok-key\">&quot;a&quot;</span>")
+    assert marked.as_str().contains("<span class=\"tok-literal\">1.5</span>")
+    assert marked.as_str().contains("<span class=\"tok-key\">x:</span>")
+    assert highlight("plain words")?.as_str() == "plain words"
+    assert highlight("<b>")?.as_str() == "&lt;b&gt;"
+}

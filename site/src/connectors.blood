@@ -1,0 +1,24 @@
+namespace site
+
+pub fn render_connectors() -> html.Html fails { html.Error } {
+    let cards = render_connector_cards()?
+    let limits = tagged_url("docs/connectors.md")
+    html.strict"""
+        <section class="section wrap" id="connectors" aria-labelledby="connectors-title">
+        <p class="kicker">Connectors</p>
+        <h2 id="connectors-title">Files and databases.</h2>
+        <p class="section-lead">File pipelines and SQLite need nothing besides the executable.</p>
+        <ul class="cards connectors">$cards</ul>
+        <p><a href="$limits">Connector limits and recovery</a></p>
+        </section>
+        """?
+}
+
+fn render_connector_cards() -> html.Html fails { html.Error } {
+    html.strict"""
+        <li><h3>CSV and JSONL</h3><p>Needs nothing</p><p class="commands"><code>run</code></p></li>
+        <li><h3>SQLite</h3><p>Built in</p><p class="commands"><code>sqlite-load</code> <code>sqlite-load-columns</code> <code>sqlite-export</code></p></li>
+        <li><h3>PostgreSQL</h3><p>Needs <code>psql</code>, tested with 16</p><p class="commands"><code>pg-load</code> <code>pg-load-columns</code> <code>pg-export</code></p></li>
+        <li><h3>JSONL to Parquet</h3><p>Needs DuckDB CLI, tested with 1.4.3</p><p class="commands"><code>parquet</code></p></li>
+        """?
+}

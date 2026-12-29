@@ -1,0 +1,27 @@
+namespace site
+
+pub fn render_install() -> html.Html fails { html.Error } {
+    let release = release_url()
+    let tag = RELEASE_TAG.clone()
+    let download = render_snippet(Snippet {
+        id: "install",
+        title: "1 · Download, verify and unpack",
+        code: install_commands(),
+    })?
+    let first_run = render_snippet(Snippet {
+        id: "first-run",
+        title: "2 · First run",
+        code: first_run_commands(),
+    })?
+    html.strict"""
+        <section class="band install dark" id="install" tabindex="-1" aria-labelledby="install-title">
+        <div class="wrap">
+        <p class="kicker">Get started</p>
+        <h2 id="install-title">Install Blood ETL</h2>
+        <p class="section-lead"><span class="badge">Alpha</span> Linux x86-64-v3 (Intel Haswell, AMD Excavator or newer) with glibc 2.38 or later, such as Ubuntu 24.04 or Debian 13. No compiler needed.</p>
+        <div class="install-steps">$download $first_run</div>
+        <p><a href="$release">Release $tag</a></p>
+        </div>
+        </section>
+        """?
+}

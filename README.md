@@ -159,6 +159,7 @@ examples/     Runnable plans and input files
 docs/         Contracts, connectors, recovery and the engineering guide
 experiments/  Raw benchmark and recovery results
 scripts/      Repository checks and release packaging
+site/         Landing page, a separate Blood package
 ```
 
 ## Contributing and license

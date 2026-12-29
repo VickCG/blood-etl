@@ -1,0 +1,75 @@
+namespace site
+
+pub fn render_pipeline() -> html.Html fails { html.Error } {
+    let flow = render_flow()?
+    let example = render_example_tabs()?
+    html.strict"""
+        <section class="section wrap" id="pipeline" tabindex="-1" aria-labelledby="pipeline-title">
+        <p class="kicker">Declarative ETL pipeline</p>
+        <h2 id="pipeline-title">Schema, transforms, and durability in one plan.</h2>
+        <p class="section-lead">Define column selection, whitespace trimming, strict type casts, casing, and row filters in a versioned YAML plan. Invalid records are routed to a reject log with row numbers and error codes while valid batches commit to partitioned output.</p>
+        $flow
+        <p class="counts">2 rows in · 1 filtered · 1 written</p>
+        <p class="note">In this sample, whitespace around " abc " is trimmed and uppercased to "ABC", fields are cast to float and boolean, and active=false rows are filtered out before writing part-0.jsonl.</p>
+        $example
+        </section>
+        """?
+}
+
+fn render_flow() -> html.Html fails { html.Error } {
+    let input = highlight(SAMPLE_INPUT)?
+    let output = highlight(SAMPLE_OUTPUT)?
+    let stages = render_flow_stages()?
+    html.strict"""
+        <div class="flow">
+        <figure class="window dark">
+        <figcaption class="window-bar"><span>stores.csv</span><span>2 rows · raw CSV</span></figcaption>
+        <pre tabindex="0"><code id="sample-input">$input</code></pre>
+        </figure>
+        $stages
+        <div class="flow-out">
+        <figure class="window dark">
+        <figcaption class="window-bar"><span>part-0.jsonl</span><span>1 row · typed JSONL</span></figcaption>
+        <pre tabindex="0"><code id="sample-output">$output</code></pre>
+        </figure>
+        <div class="flow-artifacts">
+        <span><b>rejects.jsonl</b> 0 malformed</span>
+        <span><b>checkpoint</b> batch committed</span>
+        </div>
+        </div>
+        </div>
+        """?
+}
+
+fn render_flow_stages() -> html.Html fails { html.Error } {
+    html.strict"""
+        <div class="flow-mid" aria-label="Pipeline stages">
+        <div class="flow-connector" aria-hidden="true"></div>
+        <ol class="stage-list">
+        <li><strong>Select &amp; Trim</strong><span>name → store, trim spaces</span></li>
+        <li><strong>Cast &amp; Case</strong><span>upper, float, boolean</span></li>
+        <li><strong>Filter &amp; Commit</strong><span>active == true, sync part</span></li>
+        </ol>
+        <div class="flow-connector" aria-hidden="true"></div>
+        </div>
+        """?
+}
+
+fn render_example_tabs() -> html.Html fails { html.Error } {
+    let plan = render_snippet(Snippet { id: "plan", title: "plan.yaml", code: sample_plan() })?
+    let run = render_snippet(Snippet {
+        id: "run",
+        title: "From the unpacked release",
+        code: first_run_commands(),
+    })?
+    html.strict"""
+        <div class="tabs" data-tabs>
+        <div class="tab-list" role="tablist" aria-label="Sample files" hidden>
+        <button type="button" role="tab" id="tab-plan" aria-controls="panel-plan">Plan</button>
+        <button type="button" role="tab" id="tab-run" aria-controls="panel-run">Run</button>
+        </div>
+        $plan
+        $run
+        </div>
+        """?
+}

@@ -1,0 +1,60 @@
+namespace site
+
+pub fn render_page(evidence: Evidence) -> html.Html fails { html.Error } {
+    let performance = render_performance(evidence)?
+    let head = render_head()?
+    let header = render_header(!performance.is_empty())?
+    let hero = render_hero(evidence)?
+    let body = render_main(hero, performance)?
+    let footer = render_footer()?
+    html.strict"""
+        <!DOCTYPE html>
+        <html lang="en">
+        $head
+        <body id="top">
+        <a class="skip" href="#main">Skip to content</a>
+        $header
+        $body
+        $footer
+        </body>
+        </html>
+        """?
+}
+
+fn render_head() -> html.Html fails { html.Error } {
+    let theme = html.Css.raw_trusted(build_theme_css())
+    html.strict"""
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="color-scheme" content="light dark">
+        <title>Blood ETL: local ETL from a single executable</title>
+        <meta name="description" content="Transform CSV and JSONL, load SQLite or PostgreSQL and resume from the last committed batch. An alpha command line tool for Linux.">
+        <meta property="og:type" content="website">
+        <meta property="og:title" content="Blood ETL: local ETL from a single executable">
+        <meta property="og:description" content="Transform CSV and JSONL, load SQLite or PostgreSQL and resume from the last committed batch.">
+        <meta name="twitter:card" content="summary">
+        <link rel="icon" href="favicon.svg" type="image/svg+xml">
+        <style>$theme</style>
+        <link rel="stylesheet" href="site.css">
+        <script src="site.js" defer></script>
+        </head>
+        """?
+}
+
+fn render_main(hero: html.Html, performance: html.Html) -> html.Html fails { html.Error } {
+    let advantages = render_advantages()?
+    let pipeline = render_pipeline()?
+    let recovery = render_recovery()?
+    let install = render_install()?
+    html.strict"""
+        <main id="main" tabindex="-1">
+        $hero
+        $performance
+        $advantages
+        $pipeline
+        $recovery
+        $install
+        </main>
+        """?
+}

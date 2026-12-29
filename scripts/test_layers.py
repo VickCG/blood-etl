@@ -1,6 +1,6 @@
 import unittest
 
-from check_layers import check
+from check_layers import check, check_boundary, check_manifests
 
 CORE = "namespace etl\n\npub struct Plan {\n    pub input: str\n}\n"
 RUNNER = "namespace etl\n\nfn run_pipeline(plan: Plan) {}\n"
@@ -40,6 +40,38 @@ fn describe(job: Plan) {
         for path in ("src/helpers.blood", "src/utils/text.blood"):
             with self.subTest(path=path):
                 self.assertIn("put the file in", problems(path, source)[0])
+
+
+class BloodPackageBoundaryTest(unittest.TestCase):
+    def test_keeps_each_package_to_itself(self):
+        sources = {
+            "src/cli/main.blood": 'namespace etl\n\nfn main() { print_result("site.main") }\n',
+            "site/src/main.blood": "namespace site\n\nfn main() { entry.etl.run() }\n",
+        }
+        self.assertEqual([], list(check_boundary(sources)))
+
+    def test_rejects_the_cli_using_the_site(self):
+        sources = {"src/cli/main.blood": "namespace etl\n\nfn main() { site.render_page([]) }\n"}
+        self.assertEqual(["src/cli/main.blood: the etl and site packages cannot use each other"],
+                         list(check_boundary(sources)))
+
+    def test_rejects_the_site_using_the_cli(self):
+        sources = {"site/src/main.blood": "namespace site\n\nfn main() { etl.run_usage() }\n"}
+        self.assertEqual(["site/src/main.blood: the site and etl packages cannot use each other"],
+                         list(check_boundary(sources)))
+
+    def test_rejects_the_other_namespace(self):
+        for path, source in (("src/cli/main.blood", "namespace site\n"),
+                             ("site/src/main.blood", "namespace etl\n")):
+            with self.subTest(path=path):
+                self.assertIn("declare namespace", next(check_boundary({path: source})))
+
+    def test_rejects_a_manifest_dependency_in_either_direction(self):
+        manifests = {
+            "package.blood": 'Dep { name: "site", source: .Path { path: "site" } }',
+            "site/package.blood": 'Dep { name: "etl", source: .Path { path: ".." } }',
+        }
+        self.assertEqual(2, len(list(check_manifests(manifests))))
 
 
 if __name__ == "__main__":

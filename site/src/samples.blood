@@ -1,0 +1,50 @@
+namespace site
+
+pub const SAMPLE_INPUT: str = "active,price,name\ntrue,1.25, abc \nfalse,0,xyz\n"
+pub const SAMPLE_OUTPUT: str = "{\"store\":\"ABC\",\"price\":1.25,\"active\":true}\n"
+
+pub fn sample_plan() -> str {
+    let lines: Vec<str> = [
+        "plan:",
+        "  version: 2",
+        "  input: stores.csv",
+        "  directory: out",
+        "  format: csv",
+        "  output: jsonl",
+        "  columns:",
+        "    - {field: name, alias: store, trim: true, required: true}",
+        "    - {field: price, alias: price, trim: true, required: true}",
+        "    - {field: active, alias: active, trim: true, required: true}",
+        "header: true",
+        "rules:",
+        "  - {kind: string, casing: upper, fallback: null, equals: null}",
+        "  - {kind: float, casing: keep, fallback: null, equals: null}",
+        r#"  - {kind: boolean, casing: keep, fallback: null, equals: "true"}"#,
+        "",
+    ]
+    std.text.join(lines, "\n")
+}
+
+pub fn first_run_commands() -> str {
+    let lines: Vec<str> = [
+        "cd examples/typed-stores",
+        "mkdir out",
+        "../../blood-etl run plan.yaml",
+        "cat out/part-0.jsonl",
+    ]
+    std.text.join(lines, "\n")
+}
+
+pub fn install_commands() -> str {
+    let lines: Vec<str> = [
+        "version=$RELEASE_TAG",
+        r#"name=blood-etl-$version-linux-x86_64-v3"#,
+        r#"base=https://github.com/VickCG/blood-etl/releases/download/$version"#,
+        r#"curl -fsSLO "$base/$name.tar.gz" &&"#,
+        r#"curl -fsSLO "$base/SHA256SUMS" &&"#,
+        "sha256sum -c SHA256SUMS &&",
+        r#"tar -xzf "$name.tar.gz" &&"#,
+        r#"cd "$name""#,
+    ]
+    std.text.join(lines, "\n")
+}

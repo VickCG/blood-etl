@@ -1,0 +1,59 @@
+namespace site
+
+pub fn render_header(has_performance: bool) -> html.Html fails { html.Error } {
+    let desktop_links = render_section_links(has_performance)?
+    let menu_links = render_section_links(has_performance)?
+    let repository = REPOSITORY_URL.clone()
+    html.strict"""
+        <header class="site-header dark">
+        <div class="wrap bar">
+        <a class="wordmark" href="#top">Blood ETL</a>
+        <nav class="sections" aria-label="Sections">$desktop_links</nav>
+        <div class="actions">
+        <a class="github" href="$repository">GitHub</a>
+        <a class="button small" href="#install">Install</a>
+        <details class="menu">
+        <summary>Menu</summary>
+        <nav aria-label="Menu">$menu_links<a href="$repository">GitHub</a></nav>
+        </details>
+        </div>
+        </div>
+        </header>
+        """?
+}
+
+fn render_section_links(has_performance: bool) -> html.Html fails { html.Error } {
+    let performance = if has_performance {
+        html.strict"<a href=\"#performance\">Benchmarks</a>"?
+    } else {
+        html.Html.empty()
+    }
+    html.strict"""
+        <a href="#system">System</a>
+        $performance
+        <a href="#pipeline">Pipeline</a>
+        <a href="#recovery">Recovery</a>
+        """?
+}
+
+pub fn render_footer() -> html.Html fails { html.Error } {
+    let documentation = tagged_url("README.md")
+    let releases = releases_url()
+    let repository = REPOSITORY_URL.clone()
+    let license = tagged_url("LICENSE")
+    let blood = BLOOD_URL.clone()
+    html.strict"""
+        <footer class="site-footer">
+        <div class="wrap">
+        <p>Blood ETL is alpha software. Keep your source data and expect plan and checkpoint formats to change.</p>
+        <nav aria-label="Project">
+        <a href="$documentation">Documentation</a>
+        <a href="$releases">Releases</a>
+        <a href="$repository">GitHub</a>
+        <a href="$license">Apache-2.0</a>
+        <a href="$blood">Written in Blood</a>
+        </nav>
+        </div>
+        </footer>
+        """?
+}

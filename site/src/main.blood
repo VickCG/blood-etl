@@ -1,0 +1,21 @@
+namespace site
+
+const RENDER_ERROR: str = "E_RENDER: the page was refused by the HTML renderer"
+const OUTPUT_ERROR: str = "E_OUTPUT: the page could not be written to standard output"
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    try {
+        let page = render_page(published_evidence())?
+        std.sys.Stdio.write_out(page.as_str())?
+        0
+    } catch {
+        std.sys.IoError => {
+            std.sys.Stdio.eprintln(OUTPUT_ERROR)
+            1
+        }
+        _ => {
+            std.sys.Stdio.eprintln(RENDER_ERROR)
+            1
+        }
+    }
+}

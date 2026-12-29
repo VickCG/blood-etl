@@ -1,0 +1,70 @@
+namespace site
+
+const HEX_DIGITS: str = "0123456789abcdef"
+const HEX_DIGIT_COUNT: u32 = 6
+
+pub fn build_theme_css() -> str {
+    let light = declare_theme(ui.tokens.Theme.Light)
+    let dark = declare_theme(ui.tokens.Theme.Dark)
+    ":root{color-scheme:light dark;$light}@media (prefers-color-scheme:dark){:root{$dark}}.dark{color-scheme:dark;$dark}"
+}
+
+fn declare_theme(theme: ui.tokens.Theme) -> str {
+    let css = ""
+    declare_tones(theme, mut css)
+    declare_inks(theme, mut css)
+    declare_code(theme, mut css)
+    css
+}
+
+fn declare_tones(theme: ui.tokens.Theme, mut css: str) {
+    declare_color("base", theme.tone(ui.tokens.Tone.Base).rgb, mut css)
+    declare_color("sunken", theme.tone(ui.tokens.Tone.Sunken).rgb, mut css)
+    declare_color("raised", theme.tone(ui.tokens.Tone.Raised).rgb, mut css)
+    declare_color("selected", theme.tone(ui.tokens.Tone.Selected).rgb, mut css)
+}
+
+fn declare_inks(theme: ui.tokens.Theme, mut css: str) {
+    declare_color("text", theme.ink(ui.tokens.Ink.Text).rgb, mut css)
+    declare_color("quiet", theme.ink(ui.tokens.Ink.Quiet).rgb, mut css)
+    declare_color("link", theme.ink(ui.tokens.Ink.Link).rgb, mut css)
+    declare_color("accent", theme.ink(ui.tokens.Ink.Accent).rgb, mut css)
+    declare_color("ok", theme.ink(ui.tokens.Ink.Ok).rgb, mut css)
+}
+
+fn declare_code(theme: ui.tokens.Theme, mut css: str) {
+    let key = ui.tokens.Ink.Code { tok: ui.tokens.Tok.Keyword }
+    let string = ui.tokens.Ink.Code { tok: ui.tokens.Tok.Str }
+    let literal = ui.tokens.Ink.Code { tok: ui.tokens.Tok.Literal }
+    declare_color("code-key", theme.ink(key).rgb, mut css)
+    declare_color("code-string", theme.ink(string).rgb, mut css)
+    declare_color("code-literal", theme.ink(literal).rgb, mut css)
+}
+
+fn declare_color(name: str, rgb: u32, mut css: str) {
+    let value = format_hex(rgb)
+    css.push("--$name:$value;")
+}
+
+fn format_hex(rgb: u32) -> str {
+    let text = "#"
+    for position in 0..HEX_DIGIT_COUNT {
+        let shift = 4 * (HEX_DIGIT_COUNT - 1 - position)
+        let digit = ((rgb >> shift) & 15).to_u64()
+        text.push(HEX_DIGITS[digit..digit + 1])
+    }
+    text
+}
+
+test "formats every color as six hex digits" {
+    assert format_hex(0) == "#000000"
+    assert format_hex(0x080b0f) == "#080b0f"
+    assert format_hex(0xffffff) == "#ffffff"
+}
+
+test "both themes keep the shared Blood UI values" {
+    let light = declare_theme(ui.tokens.Theme.Light)
+    let dark = declare_theme(ui.tokens.Theme.Dark)
+    assert light.contains("--base:#f4f7fb;") && light.contains("--accent:#c52b30;")
+    assert dark.contains("--base:#0f1216;") && dark.contains("--ok:#7ccd8e;")
+}

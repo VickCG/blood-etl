@@ -1,0 +1,84 @@
+namespace site
+
+pub fn render_recovery() -> html.Html fails { html.Error } {
+    let timeline = render_timeline()?
+    let steps = render_commit_steps()?
+    let evidence = tagged_url("docs/recovery.md#release-v010-alpha1")
+    let disk_full = tagged_url("docs/recovery.md#release-v010-alpha1-1")
+    html.strict"""
+        <section class="band" id="recovery" aria-labelledby="recovery-title">
+        <div class="wrap">
+        <p class="kicker">Crash recovery</p>
+        <h2 id="recovery-title">Run the same command again.</h2>
+        <p class="section-lead">Output and rejects are made durable before the input position is recorded. After a crash, the same command continues from the last committed batch.</p>
+        $timeline
+        $steps
+        <p>A changed input, a changed plan or changed committed output stops the resume. Nothing is reset or overwritten on its own.</p>
+        <p class="note">Tested on v0.1.0-alpha.1: one pipeline over 2 GiB of JSONL was interrupted 30 times and every output file matched the uninterrupted run byte for byte (<a href="$evidence">recovery evidence</a>). No committed output was lost in <a href="$disk_full">829 disk-full trials</a>.</p>
+        </div>
+        </section>
+        """?
+}
+
+fn render_timeline() -> html.Html fails { html.Error } {
+    let first = render_first_attempt()?
+    let second = render_resume_attempt()?
+    html.strict"""
+        <figure class="timeline">
+        <figcaption class="timeline-head">
+        <span>Illustration of a resumed run</span>
+        <span class="timeline-legend" aria-hidden="true">
+        <i class="swatch-ok">committed</i>
+        <i class="swatch-fail">interrupted</i>
+        <i class="swatch-kept">verified skip</i>
+        </span>
+        </figcaption>
+        $first
+        $second
+        </figure>
+        """?
+}
+
+fn render_first_attempt() -> html.Html fails { html.Error } {
+    html.strict"""
+        <div class="attempt">
+        <div class="attempt-label">
+        <p>First run</p>
+        <span>checkpoint at part-1</span>
+        </div>
+        <ol>
+        <li class="done"><strong>part-0</strong><span>synced · committed</span></li>
+        <li class="done"><strong>part-1</strong><span>synced · committed</span></li>
+        <li class="failed"><strong>part-2</strong><span>killed · discarded</span></li>
+        <li><strong>part-3</strong><span>not started</span></li>
+        </ol>
+        </div>
+        """?
+}
+
+fn render_resume_attempt() -> html.Html fails { html.Error } {
+    html.strict"""
+        <div class="attempt">
+        <div class="attempt-label">
+        <p>Same command</p>
+        <span>resumes after part-1</span>
+        </div>
+        <ol>
+        <li class="kept"><strong>part-0</strong><span>checksum ok · kept</span></li>
+        <li class="kept"><strong>part-1</strong><span>checksum ok · kept</span></li>
+        <li class="done"><strong>part-2</strong><span>re-run · committed</span></li>
+        <li class="done"><strong>part-3</strong><span>synced · committed</span></li>
+        </ol>
+        </div>
+        """?
+}
+
+fn render_commit_steps() -> html.Html fails { html.Error } {
+    html.strict"""
+        <ol class="steps-row">
+        <li><strong>Write output and rejects</strong><span>Each part is published durably.</span></li>
+        <li><strong>Commit checkpoint</strong><span>Only then does the input position advance.</span></li>
+        <li><strong>Verify on restart</strong><span>Plan, source file and output checksum must match.</span></li>
+        </ol>
+        """?
+}

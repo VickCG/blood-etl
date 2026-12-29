@@ -1,0 +1,23 @@
+namespace site
+
+pub struct Snippet {
+    id: str
+    title: str
+    code: str
+}
+
+pub fn render_snippet(snippet: Snippet) -> html.Html fails { html.Error } {
+    let id = snippet.id.clone()
+    let title = snippet.title.clone()
+    let code = highlight(snippet.code)?
+    html.strict"""
+        <section class="snippet window dark" id="panel-$id" aria-labelledby="title-$id">
+        <div class="window-bar">
+        <h3 id="title-$id">$title</h3>
+        <button type="button" class="copy" data-copy="code-$id" aria-label="Copy $title" hidden>Copy</button>
+        </div>
+        <pre tabindex="0"><code id="code-$id">$code</code></pre>
+        <p class="copy-status" role="status"></p>
+        </section>
+        """?
+}
