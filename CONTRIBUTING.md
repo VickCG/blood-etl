@@ -1,6 +1,6 @@
 # Contributing to blood-etl
 
-Contributions are covered by the [Apache License 2.0](LICENSE). Open pull requests against the `dev` branch.
+Contributions are covered by the [Apache License 2.0](LICENSE). Open pull requests against `main` and follow [the Git workflow](.claude/rules/git-workflow.md).
 
 ## Set up
 
@@ -58,7 +58,7 @@ For documentation changes run `python3 scripts/check_docs.py` and `git diff --ch
 
 1. Move the changelog entries under the new version and write `docs/releases/vVERSION.md`.
 2. Push a `release/vVERSION` branch. The Release workflow builds the archive and qualifies that executable without publishing it.
-3. Merge to `main`, then push the tag `vVERSION` on the merged commit. The same workflow runs again and publishes a pre-release only if every job passes.
+3. Merge the branch to `main` through a pull request, then push the annotated tag `vVERSION` on the merged commit. The same workflow runs again and publishes a pre-release only if every job passes.
 4. Download the published archive, verify its checksum and run `scripts/smoke_release.sh` on it.
 
 To package by hand, run `scripts/package_release.sh VERSION BINARY OUTPUT_DIR` with a clean release build.

@@ -4,7 +4,7 @@ on:
     inputs:
       baseline:
         description: Branch to compare against
-        default: dev
+        default: main
         type: string
       size_mb:
         description: CSV input size in MB
@@ -23,7 +23,7 @@ permissions:
 env:
   BLOOD_VERSION: 0.0.25
   BLOOD_SHA256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
-  BASELINE: ${{ inputs.baseline || 'dev' }}
+  BASELINE: ${{ inputs.baseline || 'main' }}
   SIZE_MB: ${{ inputs.size_mb || '1000' }}
   RUNS: ${{ inputs.runs || '5' }}
 defaults:
