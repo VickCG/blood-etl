@@ -10,7 +10,7 @@ import tempfile
 
 BINARY = Path(sys.argv[1]).resolve()
 ROWS = 2500
-LABEL = "x" * 1000
+LABEL = "x" * 8000
 SYSCALLS = ["renameat", "renameat2", "rename", "fsync", "fdatasync"]
 
 

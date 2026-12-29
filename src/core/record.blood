@@ -8,7 +8,7 @@ pub struct Rejection {
 }
 
 pub enum Outcome {
-    Emit(str)
+    Emit
     Skip
     Reject(Rejection)
 }

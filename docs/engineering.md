@@ -39,7 +39,9 @@ Consequences: names are unique across the whole product, and the check reads sou
 
 ## 3. Execution contract
 
-The runner requests another batch only after resolving the previous commit. Initial experimental limits are 8 MiB decoded batch and 1 MiB per input record. Budget encoded output, parser scratch, Parquet row groups, rejects and native allocations separately. Bound decompressed sizes. Stop safely if a parser cannot recover record boundaries.
+The runner requests another batch only after resolving the previous commit. A part is published after about 16 MiB of output or 128 MiB of input, and a record is at most 1 MiB. Input and output buffers hold 256 KiB, so memory does not grow with the part. While one part is filled, a second thread syncs the temporary files of the part before it. It renames nothing and moves no cursor: publication and the manifest stay on the main thread, in part order, and publication syncs again before renaming. This trades one more part of repeated work after a kill for less idle time. Publishing from the second thread was rejected because a task cannot take ownership of the output files.
+
+A record with no quote (CSV), backslash or control byte is located in one SIMD pass. Every other record, and the last bytes of a read buffer, take the general reader and parser, which decide all rejections. Budget encoded output, parser scratch, Parquet row groups, rejects and native allocations separately. Bound decompressed sizes. Stop safely if a parser cannot recover record boundaries.
 
 | State | Successful transition | Failure rule |
 | --- | --- | --- |

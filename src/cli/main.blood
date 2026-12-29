@@ -12,7 +12,7 @@ fn print_result(result: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
 }
 
 fn run_command(command: str, path: str) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env }
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks }
     fails { InvalidPlan, Conflict, std.Malformed, std.sys.IoError, std.json.Bad } {
     if command == "inspect" {
         print_result(std.json.encode(read_progress("$path/manifest.json")?))?
@@ -21,7 +21,10 @@ fn run_command(command: str, path: str) -> u8
     if command != "validate" && command != "run" { return EXIT_USAGE }
 
     let document = load_document(path)?
-    if is_job(document)? { return run_job_command(command, parse_job(document)?) }
+    if has_member(document, "streams")? {
+        return run_streams_command(command, parse_streams(document)?)
+    }
+    if has_member(document, "source")? { return run_job_command(command, parse_job(document)?) }
     let pipeline = parse_plan(document)?
     if command == "validate" {
         print_result(r#"{"valid":true}"#)?
@@ -34,7 +37,7 @@ fn run_command(command: str, path: str) -> u8
 }
 
 fn configured_command(command: str, path: str) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks } {
     try {
         run_command(command, path)?
     } catch {
@@ -52,7 +55,9 @@ fn configured_command(command: str, path: str) -> u8
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let arguments = std.os.args()
     if arguments.len() >= 3 && is_connector(arguments[0]) { return run_connector(arguments) }
-    if arguments.len() == 2 { return configured_command(arguments[0], arguments[1]) }
+    if arguments.len() == 2 {
+        provide { std.tasks.PoolTasks } { return configured_command(arguments[0], arguments[1]) }
+    }
     if arguments.len() != 3 || arguments[0] != "run" {
         std.sys.Stdio.eprintln("Connectors: pg-export TABLE DIR | pg-load FILE TABLE | parquet FILE DIR")
         std.sys.Stdio.eprintln("SQLite: sqlite-export DB DIR | sqlite-load FILE DB")

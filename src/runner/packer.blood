@@ -1,0 +1,61 @@
+namespace etl
+
+pub struct Packer {
+    pub encoders: Vec<std.compress.zstd.Encoder>
+    pub packed: Vec<u8>
+}
+
+fn new_packer(output: str) -> Packer {
+    let encoders: Vec<std.compress.zstd.Encoder> = []
+    if writes_zstd(output) { encoders.push(std.compress.zstd.Encoder.new()) }
+    Packer { encoders: encoders, packed: [] }
+}
+
+fn pack_chunk(mut packer: Packer, mut chunk: std.bytes.Bytes) {
+    if packer.encoders.len() == 0 { return }
+    std.compress.zstd.Encoder.push(mut packer.encoders[0], chunk.view_of(), mut packer.packed)
+    take_packed(mut packer, mut chunk)
+}
+
+fn finish_frame(mut packer: Packer, mut chunk: std.bytes.Bytes) fails { Conflict } {
+    if packer.encoders.len() == 0 { return }
+    std.compress.zstd.Encoder.push(mut packer.encoders[0], chunk.view_of(), mut packer.packed)
+    try {
+        std.compress.zstd.Encoder.finish_reuse(mut packer.encoders[0], mut packer.packed)?
+    } catch {
+        _ => { fail Conflict {} }
+    }
+    take_packed(mut packer, mut chunk)
+}
+
+fn take_packed(mut packer: Packer, mut chunk: std.bytes.Bytes) {
+    chunk.clear()
+    chunk.push_bytes(packer.packed[0..packer.packed.len()])
+    packer.packed.clear()
+}
+
+test "a packed frame decompresses to every chunk in order" {
+    let packer = new_packer("jsonl.zst")
+    let chunk = std.bytes.Bytes.new()
+    let stored = std.bytes.Bytes.new()
+
+    chunk.push_str("first line\n")
+    pack_chunk(mut packer, mut chunk)
+    stored.push_bytes(chunk.view_of())
+    chunk.clear()
+    chunk.push_str("last line\n")
+    finish_frame(mut packer, mut chunk)?
+    stored.push_bytes(chunk.view_of())
+
+    let restored = std.compress.zstd.decompress(stored.view_of(), 1024)?
+    assert std.bytes.eq(restored[0..restored.len()], "first line\nlast line\n")
+}
+
+test "plain output passes through untouched" {
+    let packer = new_packer("jsonl")
+    let chunk = std.bytes.Bytes.new()
+    chunk.push_str("kept")
+    pack_chunk(mut packer, mut chunk)
+    finish_frame(mut packer, mut chunk)?
+    assert std.bytes.eq(chunk.view_of(), "kept")
+}

@@ -1,50 +1,233 @@
 namespace etl
 
-fn select_strings(line: str, plan: Plan) -> Option<Vec<str>> {
-    if plan.format == "csv" { return csv_fields(line, plan.columns.len()) }
+const SPACE: u8 = 32
+const FIRST_CONTROL_BLANK: u8 = 9
+const LAST_CONTROL_BLANK: u8 = 13
+const VERTICAL_TAB: u8 = 11
+
+pub struct StringColumn {
+    pub field: str
+    pub prefix: std.bytes.Bytes
+    pub is_json: bool
+    pub trim: bool
+    pub required: bool
+}
+
+pub struct StringStage {
+    pub columns: Vec<StringColumn>
+    pub row_end: std.bytes.Bytes
+    pub is_csv_input: bool
+    pub parser: std.json.Doc
+    pub fields: CsvFields
+    pub members: JsonFields
+    pub is_marked: bool
+}
+
+fn string_prefix(column: Column, index: u64, is_json: bool) -> std.bytes.Bytes {
+    let prefix = std.bytes.Bytes.new()
+    if is_json {
+        prefix.push_str(if index == 0 { "{" } else { "," })
+        std.json.push_str(mut prefix, column.alias)
+        prefix.push_str(":")
+        return prefix
+    }
+    prefix.push_str(if index == 0 { "\"" } else { ",\"" })
+    prefix
+}
+
+fn new_string_stage(plan: Plan) -> StringStage {
+    let is_json = writes_jsonl(plan.output)
+    let columns: Vec<StringColumn> = []
+    let names: Vec<str> = []
+    for index in 0..plan.columns.len() {
+        names.push(plan.columns[index].field.clone())
+        columns.push(StringColumn {
+            field: plan.columns[index].field.clone(),
+            prefix: string_prefix(plan.columns[index], index, is_json),
+            is_json: is_json,
+            trim: plan.columns[index].trim,
+            required: plan.columns[index].required
+        })
+    }
+
+    let row_end = std.bytes.Bytes.new()
+    row_end.push_str(if is_json { "}\n" } else { "\n" })
+    StringStage {
+        columns: columns, row_end: row_end, is_csv_input: plan.format == "csv",
+        parser: std.json.Doc.new(), fields: new_csv_fields(), members: new_json_fields(names),
+        is_marked: false
+    }
+}
+
+fn is_blank_byte(byte: u8) -> bool {
+    if byte == SPACE { return true }
+    byte >= FIRST_CONTROL_BLANK && byte <= LAST_CONTROL_BLANK && byte != VERTICAL_TAB
+}
+
+fn trim_blank(raw: [u8]) -> [u8] from { raw } {
+    let from: u64 = 0
+    while from < raw.len && is_blank_byte(raw[from]) { from += 1 }
+    let to = raw.len
+    while to > from && is_blank_byte(raw[to - 1]) { to -= 1 }
+    raw[from..to]
+}
+
+fn push_doubled_quotes(mut output: std.bytes.Bytes, value: [u8]) {
+    let from: u64 = 0
+    while true {
+        let quote = std.bytes.find_byte(value, from, value.len, QUOTE)
+        if quote == value.len { break }
+        output.push_bytes(value[from..quote + 1])
+        output.push_byte(QUOTE)
+        from = quote + 1
+    }
+    output.push_bytes(value[from..value.len])
+}
+
+fn trim_value(column: StringColumn, raw: [u8]) -> [u8] from { raw } {
+    if column.trim { return trim_blank(raw) }
+    raw
+}
+
+fn push_plain_value(mut output: std.bytes.Bytes, column: StringColumn, raw: [u8]) -> bool {
+    let value = trim_value(column, raw)
+    if column.required && value.len == 0 { return false }
+
+    output.push_bytes(column.prefix.view_of())
+    if column.is_json { output.push_byte(QUOTE) }
+    output.push_bytes(value)
+    output.push_byte(QUOTE)
+    true
+}
+
+fn push_value(mut output: std.bytes.Bytes, column: StringColumn, raw: [u8]) -> bool {
+    let value = trim_value(column, raw)
+    if column.required && value.len == 0 { return false }
+
+    output.push_bytes(column.prefix.view_of())
+    if column.is_json {
+        std.json.push_str_bytes(mut output, value)
+        return true
+    }
+    push_doubled_quotes(mut output, value)
+    output.push_byte(QUOTE)
+    true
+}
+
+fn parse_document(mut parser: std.json.Doc, record: [u8]) -> bool {
     try {
-        let document = std.json.Doc.parse(line)?
-        select_json_strings(document.root(), plan.columns)
-    } catch { std.json.Bad => .None }
+        std.json.Doc.parse_bytes_into(mut parser, record)?
+        true
+    } catch { std.json.Bad => false }
 }
 
-fn select_json_strings(root: std.json.DocNode, columns: Vec<Column>) -> Option<Vec<str>> {
-    if !root.is_object() { return .None }
-    let values: Vec<str> = []
-    for index in 0..columns.len() {
-        if root.get(columns[index].field) is .Some(node) && node.as_str() is .Some(value) {
-            values.push(value)
-        } else { return .None }
+fn write_members(record: [u8], stage: StringStage, mut output: std.bytes.Bytes) -> bool {
+    for index in 0..stage.columns.len() {
+        let span = member_span(stage.members, index)
+        let value = record[span.from..span.to]
+        if !push_plain_value(mut output, stage.columns[index], value) { return false }
     }
-    .Some(values)
+    true
 }
 
-fn project_record(line: str, plan: Plan) -> Option<str> {
-    if select_strings(line, plan) is .Some(values) {
-        return encode_strings(values, plan)
+fn write_json_strings(mut stage: StringStage, record: [u8], mut output: std.bytes.Bytes) -> bool {
+    if locate_members(record, mut stage.members) { return write_members(record, stage, mut output) }
+    if !parse_document(mut stage.parser, record) { return false }
+    let root = stage.parser.root()
+    if !root.is_object() { return false }
+
+    for index in 0..stage.columns.len() {
+        let .Some(node) = root.get(stage.columns[index].field) else { return false }
+        let .Some(value) = node.as_str_bytes() else { return false }
+        if !push_value(mut output, stage.columns[index], value) { return false }
     }
-    .None
+    true
 }
 
-fn encode_strings(values: Vec<str>, plan: Plan) -> Option<str> {
-    let output = std.bytes.Bytes.new()
-    let is_json = plan.output == "jsonl"
-    if is_json { output.push_str("{") }
-    for index in 0..values.len() {
-        let value = values[index].clone()
-        if plan.columns[index].trim { value = std.text.trim(value) }
-        if plan.columns[index].required && value == "" { return .None }
-        if index > 0 { output.push_str(",") }
-        if is_json {
-            output.push_str(std.json.encode(plan.columns[index].alias))
-            output.push_str(":")
-            output.push_str(std.json.encode(value))
-        } else {
-            output.push_str("\"")
-            output.push_str(std.text.replace(value, "\"", "\"\""))
-            output.push_str("\"")
-        }
+fn write_fields(source: [u8], stage: StringStage, mut output: std.bytes.Bytes) -> bool {
+    for index in 0..stage.fields.spans.len() {
+        let span = stage.fields.spans[index]
+        let value = source[span.from..span.to]
+        if !push_value(mut output, stage.columns[index], value) { return false }
     }
-    if is_json { output.push_str("}") }
-    .Some(output.into_str_lossy())
+    true
+}
+
+fn write_csv_strings(mut stage: StringStage, record: [u8], mut output: std.bytes.Bytes) -> bool {
+    match locate_fields(record, stage.columns.len(), mut stage.fields) {
+        .InRecord => write_fields(record, stage, mut output),
+        .InText => write_fields(stage.fields.text.view_of(), stage, mut output),
+        .Unreadable => false,
+    }
+}
+
+fn prepare_strings(mut stage: StringStage, record: [u8], marks: RecordMarks) {
+    stage.is_marked = false
+    if !marks.is_usable { return }
+    if !stage.is_csv_input {
+        stage.is_marked = mark_members(record, marks.delimiters, mut stage.members)
+        return
+    }
+    if marks.delimiters.len() + 1 != stage.columns.len() { return }
+    stage.is_marked = mark_fields(record, marks.delimiters, mut stage.fields.spans)
+}
+
+fn write_plain_fields(record: [u8], stage: StringStage, mut output: std.bytes.Bytes) -> bool {
+    for index in 0..stage.columns.len() {
+        let span = stage.fields.spans[index]
+        let value = record[span.from..span.to]
+        if !push_plain_value(mut output, stage.columns[index], value) { return false }
+    }
+    true
+}
+
+fn write_marked(record: [u8], stage: StringStage, mut output: std.bytes.Bytes) -> bool {
+    if stage.is_csv_input { return write_plain_fields(record, stage, mut output) }
+    write_members(record, stage, mut output)
+}
+
+fn append_strings(mut stage: StringStage, record: [u8], mut output: std.bytes.Bytes) -> bool {
+    let start = output.len()
+    let is_written = if stage.is_marked {
+        write_marked(record, stage, mut output)
+    } else if stage.is_csv_input {
+        write_csv_strings(mut stage, record, mut output)
+    } else {
+        write_json_strings(mut stage, record, mut output)
+    }
+    if !is_written {
+        output.truncate(start)
+        return false
+    }
+    output.push_bytes(stage.row_end.view_of())
+    true
+}
+
+test "written strings match the JSON encoder" {
+    let samples: Vec<str> = ["", "plain", "Hà Nội ☂ 𝔘", "a\"b\\c", "\n\r\t\x00\x1f\x7f", "\u{2028}\u{2029}</>"]
+    for index in 0..samples.len() {
+        let written = std.bytes.Bytes.new()
+        std.json.push_str_bytes(mut written, samples[index])
+        assert written.into_str_lossy() == std.json.encode(samples[index])
+    }
+}
+
+test "trimming bytes matches trimming text for every ASCII byte" {
+    let text = std.bytes.Bytes.new()
+    for byte in 0..128 {
+        text.clear()
+        text.push_byte(byte.to_u8())
+        text.push_str("x")
+        text.push_byte(byte.to_u8())
+        let trimmed = std.text.from_utf8_lossy(trim_blank(text.view_of()))
+        assert trimmed == std.text.trim(text.to_str()?)
+    }
+}
+
+test "trimming keeps Unicode spaces like the text trim" {
+    let samples: Vec<str> = ["\u{a0}x\u{a0}", "\u{3000}x\u{3000}", " \u{2003}x\t"]
+    for index in 0..samples.len() {
+        let trimmed = std.text.from_utf8_lossy(trim_blank(samples[index]))
+        assert trimmed == std.text.trim(samples[index])
+    }
 }

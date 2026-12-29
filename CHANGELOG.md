@@ -4,7 +4,20 @@ Notable changes to this project.
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+- A version 3 plan can load several tables with `streams`.
+- Pipelines can write zstd-compressed parts with `output` set to `jsonl.zst` or `csv.zst`.
+
+### Changed
+
+- Pipelines parse and write records without copying each field, and publish a part after about 16 MiB of output instead of about 1 MiB. An interrupted run repeats more work than before.
+- Records without quotes, escapes or control bytes are located in one SIMD pass.
+- A finished part is synced while the next one is filled. An interrupted run can repeat two parts.
+
+### Fixed
+
+- A version 3 plan that failed before staging any row no longer blocks its state directory after it is corrected.
 
 ## 0.1.0-alpha.1 - 2026-12-29
 

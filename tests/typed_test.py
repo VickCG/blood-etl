@@ -6,6 +6,8 @@ import sys
 import tempfile
 import time
 
+RESUME_PAIRS = 32_768
+
 
 def example_plan():
     columns = [dict(field=field, alias=alias, trim=True, required=True)
@@ -114,7 +116,7 @@ def test(root):
     name = b"a" * 1024
     with src.open("wb") as stream:
         stream.write(b"price,name,active\r\n")
-        for _ in range(4096):
+        for _ in range(RESUME_PAIRS):
             stream.write(b"5," + name + b",true\r\n0,b,false\r\n")
     run(0, "validate")
     manifest = out / "manifest.json"
@@ -132,14 +134,14 @@ def test(root):
     assert partial["parts"] > 0 and not partial["complete"] and partial["filtered"] > 0
     final = run(0)
     assert final == run(0)
-    assert final["filtered"] == 4096 and final["rows"] == 8192
+    assert final["filtered"] == RESUME_PAIRS and final["rows"] == 2 * RESUME_PAIRS
     count = 0
     for i in range(final["parts"]):
         with (out / f"part-{i}.jsonl").open() as f:
             for line in f:
                 assert json.loads(line) == dict(store=name.decode(), price=5, active=True)
                 count += 1
-    assert count == 4096
+    assert count == RESUME_PAIRS
     print("PASS: typed projection, YAML, reordered headers, defaults, filters and validation")
 
 

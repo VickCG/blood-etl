@@ -39,7 +39,7 @@ Sling needed two adjustments. It flattens JSONL input only with `flatten` set, a
 - Sling's result describes a local file to local file job. In a 20,000-row probe it made about one write call per output row. Nothing here measures its database transfers.
 - Times varied widely between runs, by up to 2.4 times between the fastest and slowest of one case. The host was not idle. Treat small differences as noise.
 - One Sling run of 1,635 s is excluded because the host was suspended during it. It was repeated, and the report keeps it under `excluded` with the reason.
-- Where blood-etl spends its time has not been measured yet.
+- These numbers predate the changes measured in the workload suite below.
 
 Not covered: other data types, wide or deeply nested rows, more than one CPU, database sources, and the cost of resuming after an interruption. [Recovery](recovery.md) covers correctness after interruptions.
 
@@ -59,3 +59,38 @@ python3 benchmarks/compare_benchmark.py $tools --work "$work" --report report-20
 ```
 
 Use `--workload csv` and another report file for the CSV case. `--resume` keeps the runs already in the report and measures the rest. The generated input stays in the work directory.
+
+## Workload suite, 2026-12-29
+
+[The suite](../benchmarks/suite_benchmark.py) generates rows of about 200 CSV bytes with eight columns, runs each workload under one CPU, 512 MiB and no swap with the page cache dropped, and compares a digest of every output byte. 100 MB of CSV input (the JSONL case holds the same rows), median of five runs, same virtual machine as above with 4 GB and Blood 0.0.25. Before is the tree without the SIMD pass, after is with it. Neither includes the background sync.
+
+| Workload | Before, MB/s | After, MB/s |
+| --- | --- | --- |
+| CSV to CSV | 147 | 175 |
+| CSV to JSONL | 130 | 152 |
+| JSONL to JSONL | 165 | 171 |
+| CSV, keep half, to JSONL | 164 | 196 |
+| CSV, trim two columns, to JSONL | 135 | 145 |
+| CSV, cast three columns, to JSONL | 128 | 139 |
+| CSV, trim, cast, upper case and filter, to JSONL | 154 | 170 |
+| CSV read, nothing emitted | 250 | 323 |
+
+Peak resident memory was 4.2 to 4.6 MiB. Selecting a subset of CSV columns is not supported, so that workload is absent.
+
+The background sync was measured separately on CSV to JSONL, twelve interleaved runs on a busy host: median wall time 0.96 s without and 0.84 s with it, and main thread time blocked in `fsync` fell from 0.54 s to 0.18 s. Peak resident memory rose to 4.9 MiB. A full suite run of that build was too noisy to report.
+
+A later run of the final build, with the background sync and optional compression, held every output digest. Its wall times ranged up to fourfold on a busy host, so they are not reported. Peak resident memory was 4.5 to 5.0 MiB with plain output and 6.3 MiB with `jsonl.zst` output, and the executable was 6.3 MiB. That run does not support a claim about compression speed or ratio: the generated rows repeat far more than real data.
+
+The virtual disk read at 1.1 to 1.3 GB/s and wrote durably at about 490 MB/s, so a job that writes as much as it reads cannot reach 500 MB/s here. Sizes above 100 MB, other tools on this input and memory growth with size were not measured.
+
+## Filtered CSV benchmark
+
+The job reads CSV, applies an equality filter on the [typed pipeline](typed-pipelines.md) and writes JSONL.
+
+Run `python3 benchmarks/filter_benchmark.py ./blood-etl --size-mb 100` on Linux with GNU time and systemd user scopes. Use a release build. Each 200-byte row contains a unique ten-digit ID, an alternating flag and 186 bytes of padding. The job keeps odd IDs and all three fields. This simple workload excludes quoted fields, casts and malformed rows.
+
+The script runs five times with one CPU quota, 512 MiB of memory and no swap. It times process startup through exit with normal durable commits. It checks counts, order and every output value outside the timer. Cache state is uncontrolled. Record the build, compiler, host load and storage alongside the raw results.
+
+Compare input MB/s by median and range and track the highest process RSS across runs. Process RSS excludes filesystem cache and does not establish total container memory.
+
+The script checks only the work filesystem and requires 1.7 times input size plus 1 GiB free. Use `--work` to select an existing directory. Only one output set is kept at a time.

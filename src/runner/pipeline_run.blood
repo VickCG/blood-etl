@@ -25,12 +25,12 @@ fn prepare_run(input: std.os.Fd, pipeline: Pipeline, blank_nulls: Vec<bool>)
     let metadata = std.sys.Fs.stat_fd(input)?
     if !(metadata.kind is .File) { fail Conflict {} }
 
-    let cursor = Cursor { offset: 0, position: 0, buffer: std.bytes.Bytes.new() }
+    let cursor = new_cursor(0)
     let order = read_order(input, mut cursor, pipeline)?
     let progress = restore_progress(pipeline, metadata)?
     if progress.offset > 0 {
         if progress.offset < cursor.offset { fail Conflict {} }
-        cursor = Cursor { offset: progress.offset, position: 0, buffer: std.bytes.Bytes.new() }
+        cursor = new_cursor(progress.offset)
     }
 
     PipelineRun {
@@ -42,7 +42,8 @@ fn prepare_run(input: std.os.Fd, pipeline: Pipeline, blank_nulls: Vec<bool>)
 }
 
 fn run_pipeline(pipeline: Pipeline, blank_nulls: Vec<bool>)
-    -> Progress needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
+    -> Progress needs { std.sys.Fs, std.tasks.Tasks }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
     let directory = pipeline.plan.directory.clone()
     let lock = std.sys.Fs.open(directory, .Read)?
     defer std.sys.Fs.close_quiet(move lock)
@@ -52,10 +53,7 @@ fn run_pipeline(pipeline: Pipeline, blank_nulls: Vec<bool>)
     defer std.sys.Fs.close_quiet(move input)
     let job = prepare_run(input, pipeline, blank_nulls)?
 
-    while job.cursor.offset < job.input_bytes {
-        let batch = read_batch(input, mut job)?
-        commit_batch(mut job, batch)?
-    }
+    write_parts(input, mut job)?
 
     let current = std.sys.Fs.stat(pipeline.plan.input)?
     if identify_source(current) != job.progress.source { fail Conflict {} }

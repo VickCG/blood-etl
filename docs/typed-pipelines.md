@@ -21,7 +21,7 @@ The result is one row, `{"store":"ABC","price":1.25,"active":true}`. The second 
 
 ## Contract
 
-See [the complete example](../examples/typed-stores/plan.yaml). A plan path ending in .yaml or .yml is read as YAML, any other path as JSON. The outer object contains plan, header and rules. Use version 2 inside plan. The six fields inside plan follow the [original contract](pipelines.md) with JSONL output only. Rules correspond to columns by index. Limit plans to 16 KiB. Paths resolve against the working directory.
+See [the complete example](../examples/typed-stores/plan.yaml). A plan path ending in .yaml or .yml is read as YAML, any other path as JSON. The outer object contains plan, header and rules. Use version 2 inside plan. The six fields inside plan follow the [original contract](pipelines.md) with JSONL output only, plain or [compressed](pipelines.md#compressed-output). Rules correspond to columns by index. Limit plans to 16 KiB. Paths resolve against the working directory.
 
 - Set header explicitly. With CSV and header enabled, the first logical record must contain exactly the configured field names once each, in any order. Header names are case sensitive. Header validation occurs on run. Row numbers exclude the header. With header disabled CSV remains positional. JSONL requires header false.
 - Each rule specifies kind (string, integer, float, decimal or boolean), casing (keep, upper or lower), fallback and equals. Use keep for non-string columns. Use JSON null to disable fallback or equals. Otherwise supply a string literal to cast, including quoted numeric or boolean values in YAML.

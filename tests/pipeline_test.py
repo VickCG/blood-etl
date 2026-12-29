@@ -9,6 +9,8 @@ import time
 
 exe = Path(sys.argv[1]).resolve()
 
+RESUME_BLOCKS = 64
+
 
 def test(root):
     source = root / "in"
@@ -65,7 +67,7 @@ def test(root):
     plan.update(directory=str(out), format="csv", output="csv")
     row = b'"' + b'x' * 119 + b'\n","ab"\r\n'
     with source.open("wb") as stream:
-        for _ in range(16):
+        for _ in range(RESUME_BLOCKS):
             stream.write(row * 8192)
     call("validate")
     manifest = out / "manifest.json"
@@ -89,7 +91,7 @@ def test(root):
     first = out / "part-0.csv"
     stamp = first.stat().st_mtime_ns
     final = call("run")
-    assert final["complete"] and final["rows"] == 16 * 8192
+    assert final["complete"] and final["rows"] == RESUME_BLOCKS * 8192
     assert first.stat().st_mtime_ns == stamp
     total = 0
     for index in range(final["parts"]):

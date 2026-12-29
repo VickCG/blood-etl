@@ -57,9 +57,16 @@ fn restore_load_state(directory: str, initial: LoadState) -> LoadState
 
     if std.sys.Fs.stat(path)?.len > MAX_MANIFEST_BYTES { fail ConnectorFailure {} }
     let state = std.json.decode<LoadState>(std.sys.Fs.read_text(path)?)?
-    if state.version != LOAD_STATE_VERSION || state.job_id != initial.job_id { fail ConnectorFailure {} }
-    if state.target != initial.target || state.seal != load_state_seal(state) { fail ConnectorFailure {} }
-    state
+    if state.version != LOAD_STATE_VERSION || state.seal != load_state_seal(state) {
+        fail ConnectorFailure {}
+    }
+    if state.job_id == initial.job_id && state.target == initial.target { return state }
+
+    if state.parts > 0 || std.sys.Fs.exists("$directory/$STAGED_NAME/manifest.json")? {
+        fail ConnectorFailure {}
+    }
+    save_load_state(directory, initial)?
+    new_load_copy(initial)
 }
 
 fn new_load_copy(state: LoadState) -> LoadState {

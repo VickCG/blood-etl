@@ -1,7 +1,7 @@
 namespace etl
 
 fn validate_rules(pipeline: Pipeline) fails { InvalidPlan } {
-    if pipeline.plan.output != "jsonl" { fail InvalidPlan {} }
+    if !writes_jsonl(pipeline.plan.output) { fail InvalidPlan {} }
     if pipeline.header && pipeline.plan.format != "csv" { fail InvalidPlan {} }
     if pipeline.rules.len() != pipeline.plan.columns.len() { fail InvalidPlan {} }
     for index in 0..pipeline.rules.len() {

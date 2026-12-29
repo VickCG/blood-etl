@@ -1,10 +1,19 @@
 namespace etl
 
-fn verify_file(path: str, seed: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, Conflict } {
+fn hash_file(path: str, seed: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, Conflict } {
     if std.sys.Fs.stat(path)?.len > MAX_PART_BYTES { fail Conflict {} }
-    let contents = std.bytes.Bytes.new()
-    std.sys.Fs.read_into(path, mut contents)?
-    std.hash.xxh64(contents.view_of(), seed)
+    let file = std.sys.Fs.open(path, .ReadNonBlock)?
+    defer std.sys.Fs.close_quiet(move file)
+
+    let digest = std.hash.Xxh64.new(seed)
+    let chunk = std.bytes.Bytes.new()
+    let offset: u64 = 0
+    while std.sys.Fs.read_at(file, offset, READ_CHUNK_BYTES, mut chunk)? > 0 {
+        std.hash.Xxh64.update(mut digest, chunk.view_of())
+        offset += chunk.len()
+        chunk.clear()
+    }
+    std.hash.Xxh64.finish(digest)
 }
 
 fn verify_parts(plan: Plan, progress: Progress) needs { std.sys.Fs } fails { std.sys.IoError, Conflict } {
@@ -12,8 +21,8 @@ fn verify_parts(plan: Plan, progress: Progress) needs { std.sys.Fs } fails { std
     let extension = plan.output.clone()
     let digest: u64 = 0
     for index in 0..progress.parts {
-        digest = verify_file("$directory/part-$index.$extension", digest)?
-        digest = verify_file("$directory/reject-$index.jsonl", digest)?
+        digest = hash_file("$directory/part-$index.$extension", digest)?
+        digest = hash_file("$directory/reject-$index.jsonl", digest)?
     }
     if digest != progress.checksum { fail Conflict {} }
 }

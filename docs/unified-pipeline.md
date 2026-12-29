@@ -36,13 +36,43 @@ A SQLite target is `{type: sqlite, path: stores.db, table: stores}`. PostgreSQL 
 
 `empty_as_null` is new behaviour. CSV cells are strings, so without it a nullable number column has no way to receive null and an empty cell is rejected. It is off by default to keep empty and null distinct.
 
+## Several tables
+
+`streams` loads several tables in one run. The key of each stream is its target table. `target` has no `table`, and every stream has its own `source` and `columns`.
+
+```yaml
+version: 3
+target: {type: postgres}
+state: out/nightly
+streams:
+  stores:
+    source: {format: csv, path: stores.csv, header: true}
+    columns:
+      id: {type: integer}
+      name: {trim: true}
+  products:
+    source: {format: jsonl, path: products.jsonl}
+    columns:
+      id: {type: integer}
+      price: {type: decimal}
+```
+
+- Streams run one at a time in file order. Put a referenced table before the table that refers to it.
+- Each stream keeps its state in `state/TABLE` and resumes on its own.
+- The first failing stream stops the run and prints `E_STREAM` with its table. Earlier streams stay loaded. Run the same file again to continue.
+- A finished stream stays finished. Adding a stream loads only the new one. Changing a finished stream is refused.
+- A file holds 1 to 64 streams and is limited to 16 KiB.
+- Success prints one JSON line with `complete` and a `streams` list of `table`, `rows`, `rejected`, `filtered` and `loaded`. Exit 3 means at least one stream rejected rows.
+
+The whole file is checked before the first stream runs. Sources and tables are checked when their stream runs.
+
 ## How a run works
 
 1. Compile the file into the existing typed pipeline and run it into `state`, with the current manifest, parts and reject files.
 2. Load the parts in order, one transaction per part, using the column load.
 3. After each commit, write `load.json` in `state`: target identity, parts loaded, last id and a seal.
 
-Transformed parts, their manifest and rejects are in `state/staged`. A crash between a commit and the write of `load.json` loads that part again. The upsert leaves unchanged rows alone, so the replay changes nothing. A different plan, source file or target is refused. Running a finished job again changes nothing. To load again, use a new state directory.
+Transformed parts, their manifest and rejects are in `state/staged`. A crash between a commit and the write of `load.json` loads that part again. The upsert leaves unchanged rows alone, so the replay changes nothing. A different plan, source file or target is refused once rows have been staged. Before that, correct the file and run it again with the same state directory. Running a finished job again changes nothing. To load again, use a new state directory.
 
 `run PLAN` and `validate PLAN` recognise the new shape by its `source` key. Version 1 and 2 plans behave as before. Success prints one JSON line with `rows`, `rejected`, `filtered`, `loaded` and `complete`. Exit codes do not change. `validate` checks the file only, not the source or the table.
 
@@ -62,15 +92,15 @@ Transformed parts, their manifest and rejects are in `state/staged`. A crash bet
 - Rejected and filtered rows are not loaded. Rows loaded before a later failure stay.
 - A source whose ids are not sorted fails. Sort it first.
 - `state` needs disk for the whole transformed output.
-- One client start per part. A part is about 1 MiB of output, so this needs measuring on large inputs.
+- One client start per part. A part is about 16 MiB of output, so this needs measuring on large inputs.
 - With a CSV header, the source must still contain exactly the listed fields.
 
 ## Not included
 
-Database sources, named connections, several streams in one file, incremental reads by `updated_at`, full refresh and schema discovery. A later `streams` key can hold several `source`, `target` and `columns` groups without changing the single-stream shape.
+Database sources, named connections, parallel streams, incremental reads by `updated_at`, full refresh and schema discovery.
 
 Use `decimal` for money. `float` can round before the database sees the value. `decimal` is described in the [typed pipeline contract](typed-pipelines.md#contract) and needs a PostgreSQL target, because SQLite has no exact decimal type and would store a binary approximation.
 
 ## Tests
 
-`python3 tests/unified_sqlite_test.py ./blood-etl` needs strace. It kills the run at each rename and sync call, resumes it and compares the table with the expected rows. `python3 tests/unified_postgres_test.py ./blood-etl` needs the PostgreSQL server tools and covers a failure in a later part and a replay.
+`python3 tests/streams_sqlite_test.py ./blood-etl` and `python3 tests/streams_postgres_test.py ./blood-etl` cover several tables. `python3 tests/unified_sqlite_test.py ./blood-etl` needs strace. It kills the run at each rename and sync call, resumes it and compares the table with the expected rows. `python3 tests/unified_postgres_test.py ./blood-etl` needs the PostgreSQL server tools and covers a failure in a later part and a replay.

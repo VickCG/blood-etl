@@ -2,6 +2,7 @@ namespace etl
 
 const MASKED_CARRIAGE_RETURN: u8 = 254
 const MASKED_NEWLINE: u8 = 255
+const BYTE_ORDER_MARK_LEAD: u8 = 239
 
 fn mask_line_break(byte: u8) -> u8 {
     if byte == CARRIAGE_RETURN { return MASKED_CARRIAGE_RETURN }
@@ -21,6 +22,90 @@ fn mask_record(line: str) -> std.bytes.Bytes {
         masked.push_byte(mask_line_break(std.text.byte(line, index)))
     }
     masked
+}
+
+@derive(Copy)
+pub struct FieldSpan {
+    pub from: u64
+    pub to: u64
+    pub next: u64
+}
+
+fn read_quoted_field(record: [u8], at: u64) -> Option<FieldSpan> {
+    let close = std.bytes.find_byte(record, at + 1, record.len, QUOTE)
+    if close == record.len { return .None }
+    if close + 1 < record.len && record[close + 1] != COMMA { return .None }
+    .Some(FieldSpan { from: at + 1, to: close, next: close + 1 })
+}
+
+fn read_field(record: [u8], at: u64) -> Option<FieldSpan> {
+    if at < record.len && record[at] == QUOTE { return read_quoted_field(record, at) }
+    let end = std.bytes.find_byte2(record, at, record.len, COMMA, QUOTE)
+    if end < record.len && record[end] == QUOTE { return .None }
+    .Some(FieldSpan { from: at, to: end, next: end })
+}
+
+fn split_fields(record: [u8], count: u64, mut spans: Vec<FieldSpan>) -> bool {
+    spans.clear()
+    if record.len > 0 && record[0] == BYTE_ORDER_MARK_LEAD { return false }
+
+    let at: u64 = 0
+    while spans.len() < count {
+        let .Some(field) = read_field(record, at) else { return false }
+        spans.push(field)
+        if field.next == record.len { return spans.len() == count }
+        at = field.next + 1
+    }
+    false
+}
+
+fn mark_fields(record: [u8], delimiters: Vec<u64>, mut spans: Vec<FieldSpan>) -> bool {
+    spans.clear()
+    if record.len > 0 && record[0] == BYTE_ORDER_MARK_LEAD { return false }
+
+    let from: u64 = 0
+    for index in 0..delimiters.len() {
+        let to = delimiters[index]
+        spans.push(FieldSpan { from: from, to: to, next: to })
+        from = to + 1
+    }
+    spans.push(FieldSpan { from: from, to: record.len, next: record.len })
+    true
+}
+
+pub struct CsvFields {
+    pub text: std.bytes.Bytes
+    pub spans: Vec<FieldSpan>
+}
+
+@derive(Copy)
+pub enum FieldSource {
+    InRecord
+    InText
+    Unreadable
+}
+
+fn new_csv_fields() -> CsvFields {
+    CsvFields { text: std.bytes.Bytes.new(), spans: [] }
+}
+
+fn locate_fields(record: [u8], count: u64, mut fields: CsvFields) -> FieldSource {
+    if split_fields(record, count, mut fields.spans) { return .InRecord }
+    if copy_parsed_fields(record, count, mut fields) { return .InText }
+    .Unreadable
+}
+
+fn copy_parsed_fields(record: [u8], count: u64, mut fields: CsvFields) -> bool {
+    fields.text.clear()
+    fields.spans.clear()
+    let line = std.text.from_utf8_lossy(record)
+    let .Some(values) = csv_fields(line, count) else { return false }
+    for index in 0..values.len() {
+        let from = fields.text.len()
+        fields.text.push_str(values[index])
+        fields.spans.push(FieldSpan { from: from, to: fields.text.len(), next: 0 })
+    }
+    true
 }
 
 fn csv_fields(line: str, count: u64) -> Option<Vec<str>> {
@@ -90,4 +175,45 @@ test "record boundaries stay with the reader, not the field parser" {
     assert csv_fields("a\rb,c\nd", 2) == .Some(["a\rb", "c\nd"])
     assert csv_fields("\"x\r\ny\",z", 2) == .Some(["x\r\ny", "z"])
     assert csv_fields("\"x\"\r,z", 2) == .None
+}
+
+priv fn matches_parser(line: str, count: u64) -> bool {
+    let spans: Vec<FieldSpan> = []
+    if !split_fields(line, count, mut spans) { return true }
+    if csv_fields(line, count) is .Some(values) { return matches_spans(line, values, spans) }
+    false
+}
+
+priv fn matches_spans(line: str, values: Vec<str>, spans: Vec<FieldSpan>) -> bool {
+    if values.len() != spans.len() { return false }
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(line)
+    for index in 0..spans.len() {
+        let field = bytes.view_range(spans[index].from, spans[index].to)
+        if std.text.from_utf8_lossy(field) != values[index] { return false }
+    }
+    true
+}
+
+test "split fields agree with the parser on every short record" {
+    let alphabet: Vec<str> = ["a", ",", "\"", " ", "\r", "\n", "é"]
+    let line = std.bytes.Bytes.new()
+    for seed in 0..137_257 {
+        line.clear()
+        push_combination(mut line, alphabet, seed)
+        assert matches_every_count(line.to_str()?)
+    }
+}
+
+priv fn matches_every_count(line: str) -> bool {
+    matches_parser(line, 1) && matches_parser(line, 2) && matches_parser(line, 3)
+}
+
+priv fn push_combination(mut line: std.bytes.Bytes, alphabet: Vec<str>, seed: u64) {
+    let rest = seed
+    while rest > 0 {
+        rest -= 1
+        line.push_str(alphabet[rest % alphabet.len()])
+        rest = rest / alphabet.len()
+    }
 }

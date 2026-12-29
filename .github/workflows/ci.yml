@@ -24,8 +24,8 @@ jobs:
           mkdir "$RUNNER_TEMP/blood"
           tar -xzf "$archive" -C "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-      - name: Install strace
-        run: sudo apt-get update && sudo apt-get install -y strace
+      - name: Install strace and zstd
+        run: sudo apt-get update && sudo apt-get install -y strace zstd
       - run: blood pkg fetch
       - run: blood lint
       - run: blood test
@@ -38,4 +38,6 @@ jobs:
       - run: python3 tests/sqlite_columns_test.py ./blood-etl
       - run: python3 tests/unified_sqlite_test.py ./blood-etl
       - run: python3 tests/decimal_test.py ./blood-etl
+      - run: python3 tests/streams_sqlite_test.py ./blood-etl
+      - run: python3 tests/compression_test.py ./blood-etl
       - run: python3 tests/refusal_test.py ./blood-etl

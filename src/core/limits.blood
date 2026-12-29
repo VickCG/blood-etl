@@ -1,7 +1,7 @@
 namespace etl
 
 const MAX_RECORD_BYTES: u64 = 1_048_576
-const READ_CHUNK_BYTES: u64 = 65_536
+const READ_CHUNK_BYTES: u64 = 262_144
 const MAX_MANIFEST_BYTES: u64 = 4096
 const NEWLINE: u8 = 10
 const CARRIAGE_RETURN: u8 = 13

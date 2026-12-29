@@ -77,7 +77,7 @@ jobs:
       - name: Install PostgreSQL, DuckDB, PyArrow and strace
         run: |
           sudo apt-get update
-          sudo apt-get install -y strace postgresql
+          sudo apt-get install -y strace zstd postgresql
           echo "$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)" >> "$GITHUB_PATH"
           archive="$RUNNER_TEMP/duckdb.zip"
           curl -fsSL -o "$archive" "https://github.com/duckdb/duckdb/releases/download/v$DUCKDB_VERSION/duckdb_cli-linux-amd64.zip"
@@ -99,6 +99,9 @@ jobs:
       - run: python3 tests/postgres_columns_test.py ./blood-etl
       - run: python3 tests/unified_postgres_test.py ./blood-etl
       - run: python3 tests/refusal_test.py ./blood-etl
+      - run: python3 tests/streams_sqlite_test.py ./blood-etl
+      - run: python3 tests/streams_postgres_test.py ./blood-etl
+      - run: python3 tests/compression_test.py ./blood-etl
 
   recovery:
     needs: build

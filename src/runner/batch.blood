@@ -1,75 +1,58 @@
 namespace etl
 
-const MAX_BATCH_INPUT_BYTES: u64 = 8_388_608
-const TARGET_BATCH_BYTES: u64 = 1_048_576
+const TARGET_PART_BYTES: u64 = 16_777_216
+const MAX_PART_INPUT_BYTES: u64 = 134_217_728
 
 pub struct Batch {
     pub accepted: std.bytes.Bytes
     pub rejected: std.bytes.Bytes
+    pub strings: StringStage
+    pub typed: TypedStage
+    pub sink: CastSink
+    pub marks: RecordMarks
+    pub packer: Packer
 }
 
-fn new_batch() -> Batch {
-    Batch { accepted: std.bytes.Bytes.new(), rejected: std.bytes.Bytes.new() }
+fn new_batch(projection: Projection) -> Batch {
+    Batch {
+        accepted: std.bytes.Bytes.new(), rejected: std.bytes.Bytes.new(),
+        strings: new_string_stage(projection.pipeline.plan),
+        typed: new_typed_stage(projection), sink: new_cast_sink(),
+        marks: new_record_marks(projection.pipeline.plan.format == "csv"),
+        packer: new_packer(projection.pipeline.plan.output)
+    }
 }
 
-fn append_record(mut batch: Batch, mut job: PipelineRun, line: str) {
-    job.progress.rows += 1
-    let row = job.progress.rows
-    if job.progress.version == 2 {
-        if project_record(line, job.projection.pipeline.plan) is .Some(value) {
-            batch.accepted.push_str("$value\n")
-        } else {
-            job.progress.rejected += 1
-            batch.rejected.push_str("$row\n")
+fn append_record(mut batch: Batch, mut progress: Progress, record: [u8]) {
+    progress.rows += 1
+    if progress.version == 2 {
+        prepare_strings(mut batch.strings, record, batch.marks)
+        if !append_strings(mut batch.strings, record, mut batch.accepted) {
+            progress.rejected += 1
+            batch.rejected.push_u64(progress.rows)
+            batch.rejected.push_byte(NEWLINE)
         }
         return
     }
 
-    match typed_record(line, job.projection, row) {
-        .Emit(value) => {
-            batch.accepted.push_str(value)
-            batch.accepted.push_byte(10)
-        }
-        .Skip => { job.progress.filtered += 1 }
+    prepare_typed(mut batch.typed, record, batch.marks)
+    match typed_record(record, mut batch.typed, mut batch.sink) {
+        .Emit => { append_line(mut batch.accepted, batch.sink.row) }
+        .Skip => { progress.filtered += 1 }
         .Reject(reason) => {
-            job.progress.rejected += 1
-            batch.rejected.push_str(std.json.encode(reason))
-            batch.rejected.push_byte(10)
+            progress.rejected += 1
+            append_rejection(mut batch.rejected, reason, progress.rows)
         }
     }
 }
 
-fn read_batch(input: std.os.Fd, mut job: PipelineRun)
-    -> Batch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
-    let batch = new_batch()
-    let start = job.cursor.offset
-    let format = job.projection.pipeline.plan.format.clone()
-
-    while job.cursor.offset < job.input_bytes {
-        if job.cursor.offset - start >= MAX_BATCH_INPUT_BYTES { break }
-        if batch.accepted.len() + batch.rejected.len() >= TARGET_BATCH_BYTES { break }
-
-        if next_record(input, mut job.cursor, format)? is .Some(line) {
-            append_record(mut batch, mut job, line)
-        } else { fail Conflict {} }
-    }
-
-    if job.cursor.offset <= start || job.cursor.offset > job.input_bytes { fail Conflict {} }
-    batch
+fn append_line(mut output: std.bytes.Bytes, line: std.bytes.Bytes) {
+    output.push_bytes(line.view_of())
+    output.push_byte(NEWLINE)
 }
 
-fn commit_batch(mut job: PipelineRun, batch: Batch) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let directory = job.projection.pipeline.plan.directory.clone()
-    let extension = job.projection.pipeline.plan.output.clone()
-    let index = job.progress.parts
-
-    std.sys.Fs.write_durable("$directory/part-$index.$extension", batch.accepted.view_of(), .Stable)?
-    std.sys.Fs.write_durable("$directory/reject-$index.jsonl", batch.rejected.view_of(), .Stable)?
-
-    let digest = std.hash.xxh64(batch.accepted.view_of(), job.progress.checksum)
-    job.progress.checksum = std.hash.xxh64(batch.rejected.view_of(), digest)
-    job.progress.offset = job.cursor.offset
-    job.progress.parts += 1
-    job.progress.seal = state_seal(job.progress)
-    checkpoint("$directory/manifest.json", job.progress)?
+fn append_rejection(mut rejected: std.bytes.Bytes, reason: Rejection, row: u64) {
+    let located = Rejection { row: row, code: reason.code.clone(), column: reason.column }
+    rejected.push_str(std.json.encode(located))
+    rejected.push_byte(NEWLINE)
 }
