@@ -21,14 +21,19 @@ fi
 
 staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT
-mkdir -p "$staging/$name/examples/typed-stores" "$output"
+mkdir -p "$staging/$name/examples/typed-stores" "$staging/$name/examples/wide-selection" \
+    "$staging/$name/docs" "$output"
 
 install -m 755 "$binary" "$staging/$name/blood-etl"
 for document in LICENSE NOTICE THIRD-PARTY-NOTICES.md README.md CHANGELOG.md; do
     install -m 644 "$root/$document" "$staging/$name/$document"
 done
-for example in plan.yaml stores.csv; do
-    install -m 644 "$root/examples/typed-stores/$example" "$staging/$name/examples/typed-stores/$example"
+for example in typed-stores/plan.yaml typed-stores/stores.csv \
+    wide-selection/plan.yaml wide-selection/orders.csv; do
+    install -m 644 "$root/examples/$example" "$staging/$name/examples/$example"
+done
+for document in quickstart.md refresh.md typed-pipelines.md unified-pipeline.md; do
+    install -m 644 "$root/docs/$document" "$staging/$name/docs/$document"
 done
 
 epoch=$(git -C "$root" log -1 --format=%ct)

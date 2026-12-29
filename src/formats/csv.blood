@@ -31,6 +31,10 @@ pub struct FieldSpan {
     pub next: u64
 }
 
+fn starts_with_mark(record: [u8]) -> bool {
+    record.len > 0 && record[0] == BYTE_ORDER_MARK_LEAD
+}
+
 fn read_quoted_field(record: [u8], at: u64) -> Option<FieldSpan> {
     let close = std.bytes.find_byte(record, at + 1, record.len, QUOTE)
     if close == record.len { return .None }
@@ -47,7 +51,7 @@ fn read_field(record: [u8], at: u64) -> Option<FieldSpan> {
 
 fn split_fields(record: [u8], count: u64, mut spans: Vec<FieldSpan>) -> bool {
     spans.clear()
-    if record.len > 0 && record[0] == BYTE_ORDER_MARK_LEAD { return false }
+    if starts_with_mark(record) { return false }
 
     let at: u64 = 0
     while spans.len() < count {
@@ -61,7 +65,7 @@ fn split_fields(record: [u8], count: u64, mut spans: Vec<FieldSpan>) -> bool {
 
 fn mark_fields(record: [u8], delimiters: Vec<u64>, mut spans: Vec<FieldSpan>) -> bool {
     spans.clear()
-    if record.len > 0 && record[0] == BYTE_ORDER_MARK_LEAD { return false }
+    if starts_with_mark(record) { return false }
 
     let from: u64 = 0
     for index in 0..delimiters.len() {
@@ -71,6 +75,12 @@ fn mark_fields(record: [u8], delimiters: Vec<u64>, mut spans: Vec<FieldSpan>) ->
     }
     spans.push(FieldSpan { from: from, to: record.len, next: record.len })
     true
+}
+
+fn field_between(delimiters: Vec<u64>, position: u64, end: u64) -> FieldSpan {
+    let from = if position == 0 { 0 } else { delimiters[position - 1] + 1 }
+    let to = if position == delimiters.len() { end } else { delimiters[position] }
+    FieldSpan { from: from, to: to, next: to }
 }
 
 pub struct CsvFields {
@@ -161,6 +171,16 @@ fn resolve_header(line: str, columns: Vec<Column>) -> Vec<u64> fails { Conflict 
     fail Conflict {}
 }
 
+fn resolve_selection(line: str, columns: Vec<Column>, names: Vec<str>)
+    -> Vec<u64> fails { Conflict } {
+    let .Some(found) = csv_fields(line, names.len()) else { fail Conflict {} }
+    let positions = index_header(found)?
+    for index in 0..names.len() {
+        if !positions.contains_str(names[index]) { fail Conflict {} }
+    }
+    match_columns(columns, positions)?
+}
+
 fn match_columns(columns: Vec<Column>, positions: Map<str, u64>) -> Vec<u64> fails { Conflict } {
     let order: Vec<u64> = []
     for index in 0..columns.len() {
@@ -215,5 +235,16 @@ priv fn push_combination(mut line: std.bytes.Bytes, alphabet: Vec<str>, seed: u6
         rest -= 1
         line.push_str(alphabet[rest % alphabet.len()])
         rest = rest / alphabet.len()
+    }
+}
+
+test "one marked field matches the split of every field" {
+    let record = "ab,,c,"
+    let spans: Vec<FieldSpan> = []
+    assert split_fields(record, 4, mut spans)
+    let delimiters: Vec<u64> = [2, 3, 5]
+    for position in 0..spans.len() {
+        let marked = field_between(delimiters, position, std.text.len(record))
+        assert marked.from == spans[position].from && marked.to == spans[position].to
     }
 }

@@ -1,0 +1,106 @@
+namespace etl
+
+const PREVIEW_SAMPLE_ROWS: u64 = 10
+const PREVIEW_INPUT_BYTES: u64 = 4_194_304
+const PREVIEW_OUTPUT_BYTES: u64 = 65_536
+
+pub struct Preview {
+    pub sample: std.bytes.Bytes
+    pub rejects: std.bytes.Bytes
+    pub sampled: u64
+    pub listed: u64
+    pub rows: u64
+    pub rejected: u64
+    pub filtered: u64
+    pub input_bytes: u64
+    pub stopped_by: str
+}
+
+fn new_preview() -> Preview {
+    Preview {
+        sample: std.bytes.Bytes.new(), rejects: std.bytes.Bytes.new(), sampled: 0, listed: 0,
+        rows: 0, rejected: 0, filtered: 0, input_bytes: 0, stopped_by: ""
+    }
+}
+
+fn preview_pipeline(spec: RunSpec)
+    -> Preview needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
+    let input = std.sys.Fs.open(spec.pipeline.plan.input, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move input)
+    let job = sample_run(input, spec)?
+    let batch = new_batch(job.projection)
+    let view = new_preview()
+
+    while view.stopped_by == "" {
+        view.stopped_by = stop_reason(job, view)
+        if view.stopped_by == "" {
+            transform_next(input, mut job, mut batch)?
+            keep_results(mut batch, job.progress, mut view)
+        }
+    }
+    view.rows = job.progress.rows
+    view.rejected = job.progress.rejected
+    view.filtered = job.progress.filtered
+    view.input_bytes = job.cursor.offset
+    view
+}
+
+fn sample_run(input: std.os.Fd, spec: RunSpec)
+    -> PipelineRun needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
+    let metadata = std.sys.Fs.stat_fd(input)?
+    if !(metadata.kind is .File) { fail Conflict {} }
+    let cursor = new_cursor(0)
+    let order = read_order(input, mut cursor, spec)?
+
+    PipelineRun {
+        projection: Projection {
+            pipeline: spec.pipeline.clone(), order: order, width: source_width(spec),
+            blank_nulls: spec.blank_nulls.clone()
+        },
+        progress: initial_progress(spec, identify_source(metadata)),
+        cursor: cursor, input_bytes: metadata.len, meter: new_meter(false)
+    }
+}
+
+fn stop_reason(job: PipelineRun, view: Preview) -> str {
+    if job.cursor.offset >= job.input_bytes { return "end_of_input" }
+    if view.sampled >= PREVIEW_SAMPLE_ROWS { return "sample_rows" }
+    if job.cursor.offset >= PREVIEW_INPUT_BYTES { return "input_bytes" }
+    ""
+}
+
+fn keep_results(mut batch: Batch, progress: Progress, mut view: Preview) {
+    if batch.accepted.len() > 0 {
+        let is_text = !writes_jsonl(batch.output)
+        keep_row(batch.accepted.view_range(0, batch.accepted.len() - 1), is_text, mut view)
+        batch.accepted.clear()
+    }
+    if batch.rejected.len() == 0 { return }
+    keep_reject(batch.rejected.view_range(0, batch.rejected.len() - 1), progress, mut view)
+    batch.rejected.clear()
+}
+
+fn keep_row(row: [u8], is_text: bool, mut view: Preview) {
+    if view.sample.len() + row.len > PREVIEW_OUTPUT_BYTES {
+        view.stopped_by = "display_bytes"
+        return
+    }
+    if view.sampled > 0 { view.sample.push_str(",") }
+    if is_text {
+        std.json.push_str_bytes(mut view.sample, row)
+    } else {
+        view.sample.push_bytes(row)
+    }
+    view.sampled += 1
+}
+
+fn keep_reject(reason: [u8], progress: Progress, mut view: Preview) {
+    if view.listed >= PREVIEW_SAMPLE_ROWS { return }
+    if view.listed > 0 { view.rejects.push_str(",") }
+    if progress.version == 2 {
+        view.rejects.push_str("{\"row\":${progress.rows}}")
+    } else {
+        view.rejects.push_bytes(reason)
+    }
+    view.listed += 1
+}

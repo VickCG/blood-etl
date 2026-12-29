@@ -30,7 +30,7 @@ cd "$name"
 
 ## First pipeline
 
-From the directory of the unpacked archive, or from a checkout with the executable at its root:
+[The quickstart](docs/quickstart.md) walks through choosing columns, checking a plan, finding rejected rows and resuming. From the directory of the unpacked archive, or from a checkout with the executable at its root:
 
 ```sh
 cd examples/typed-stores
@@ -61,7 +61,7 @@ The run prints a summary with `"rows":2,"filtered":1`. Running the same command 
 
 | Transformation | Behaviour |
 | --- | --- |
-| Select and rename | Keep listed fields in order, under new names |
+| Select and rename | Keep listed fields in order, under new names, from [a wider CSV](docs/typed-pipelines.md#selecting-columns-from-a-wider-csv) too |
 | Trim and required | Trim before checking. A required field rejects null and empty values |
 | Casts | `string`, `integer`, `float`, `decimal` and `boolean`. `decimal` keeps every digit, for money |
 | Casing and default | Upper or lower case for strings, a value for a missing JSONL field |
@@ -86,7 +86,9 @@ A [version 3 plan](docs/unified-pipeline.md) runs one CSV or JSONL file into a P
 | Command | Action |
 | --- | --- |
 | `validate PLAN` | Check a plan without running it |
-| `run PLAN` | Run or resume a pipeline or a job that loads a table |
+| `preview PLAN` | Print a bounded sample of the output without writing anything |
+| `run PLAN` | Run or resume a pipeline or a job that loads a table. `--progress` reports on standard error |
+| `refresh PLAN` | [Add new monthly files](docs/refresh.md) to an export without redoing the old ones |
 | `inspect DIR` | Show the checkpoint of an output directory |
 | `run INPUT.jsonl DIR` | Run the [legacy fixed-schema runner](docs/legacy-runner.md) |
 | `sqlite-load FILE DB`, `sqlite-export DB DIR` | Transfer to and from SQLite |
@@ -122,7 +124,7 @@ The [1 GB benchmark](https://github.com/VickCG/blood-etl/actions/runs/5244497069
 
 The [suite](benchmarks/suite_benchmark.py) measured input bytes per second using the median elapsed time of five runs on synthetic data. Both runners used Blood 0.0.25, a one-CPU quota, 512 MiB of memory and no swap. Every output passed its digest check. Peak RSS measures process memory and excludes the filesystem cache.
 
-In an [earlier comparison with DuckDB and Sling](docs/benchmarks.md), build `58efbc2` used less than a tenth of DuckDB’s peak process memory and took 2–5 times as long. We have yet to repeat that comparison with alpha.2.
+Against DuckDB 1.4.3 under one CPU and 512 MiB, the alpha.2 build was [1.4–2.3 times faster on two 1 GB CSV jobs](docs/benchmarks.md#baseline-against-duckdb-2026-12-29) in a virtual machine and used about 5 MiB against 100–125 MiB. This is not general: an [earlier build on another workload](docs/benchmarks.md) took 2–5 times as long as DuckDB, and the unreleased build is [2.5 times slower on JSONL with large escaped strings](docs/benchmarks.md#the-build-with-column-selection-2026-12-29).
 
 ## Limitations
 

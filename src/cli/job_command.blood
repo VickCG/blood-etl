@@ -1,7 +1,5 @@
 namespace etl
 
-const STATE_DIRECTORY_MODE: u32 = 448
-
 @derive(std.Json)
 pub struct JobSummary {
     pub rows: u64
@@ -31,10 +29,10 @@ pub enum Attempt {
     Failed(u8)
 }
 
-fn run_job_command(command: str, job: Job) -> u8
+fn run_job_command(command: str, job: Job, meter: Meter) -> u8
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks } {
     if command == "validate" { return emit_result(r#"{"valid":true}"#, 0) }
-    match attempt_job(job) {
+    match attempt_job(job, meter) {
         .Done(summary) => {
             let code: u8 = if summary.rejected > 0 { EXIT_REJECTS } else { 0 }
             emit_result(std.json.encode(summary), code)
@@ -43,7 +41,7 @@ fn run_job_command(command: str, job: Job) -> u8
     }
 }
 
-fn run_streams_command(command: str, jobs: Vec<Job>) -> u8
+fn run_streams_command(command: str, jobs: Vec<Job>, meter: Meter) -> u8
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks } {
     if command == "validate" { return emit_result(r#"{"valid":true}"#, 0) }
     if !has_stream_root(jobs[0]) { return EXIT_FAILURE }
@@ -51,7 +49,7 @@ fn run_streams_command(command: str, jobs: Vec<Job>) -> u8
 
     for index in 0..jobs.len() {
         let table = jobs[index].target.table.clone()
-        match attempt_job(jobs[index]) {
+        match attempt_job(jobs[index], meter) {
             .Done(summary) => { summaries.push(summarize_stream(table, summary)) }
             .Failed(code) => {
                 std.sys.Stdio.eprintln("E_STREAM: stopped at table $table")
@@ -99,10 +97,10 @@ fn emit_result(result: str, code: u8) -> u8 needs { std.sys.Stdio } {
     }
 }
 
-fn attempt_job(job: Job) -> Attempt
+fn attempt_job(job: Job, meter: Meter) -> Attempt
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks } {
     try {
-        .Done(execute_job(job)?)
+        .Done(execute_job(job, meter)?)
     } catch {
         InvalidConnector => {
             std.sys.Stdio.eprintln("E_CONNECTOR_CONFIG: check paths, table and source settings")
@@ -119,8 +117,8 @@ fn attempt_job(job: Job) -> Attempt
     }
 }
 
-fn execute_job(job: Job) -> JobSummary
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks }
+fn execute_job(job: Job, meter: Meter) -> JobSummary
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks }
     fails { Conflict, std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
     ensure_directory(job.state)?
     let lock = std.sys.Fs.open(job.state, .Read)?
@@ -130,7 +128,10 @@ fn execute_job(job: Job) -> JobSummary
     let initial = new_load_state(job, target_identity(job.target)?)
     let state = restore_load_state(job.state, initial)?
     ensure_directory(job.pipeline.plan.directory)?
-    let progress = run_pipeline(job.pipeline, job.blank_nulls)?
+    let spec = RunSpec {
+        pipeline: job.pipeline.clone(), blank_nulls: job.blank_nulls.clone(), source_columns: []
+    }
+    let progress = run_pipeline(spec, meter)?
     load_parts(job, mut state, progress.parts)?
 
     JobSummary {
@@ -142,9 +143,4 @@ fn execute_job(job: Job) -> JobSummary
 fn parent_of(path: str) -> str {
     if std.path.parent_view(path) is .Some(parent) && parent != "" { return parent.to_owned() }
     "."
-}
-
-fn ensure_directory(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if std.sys.Fs.exists(path)? { return }
-    std.sys.Fs.create_dir_mode(path, STATE_DIRECTORY_MODE)?
 }

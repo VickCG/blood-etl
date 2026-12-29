@@ -1,0 +1,4 @@
+order_id,customer,email,country,status,currency,total,note
+1001,Ada,ada@example.com,no,paid,NOK,249.50,"gift, wrapped"
+1002,Grace,grace@example.com,se,open,SEK,75.00,
+1003,Alan,alan@example.com,vn,paid,VND,1000.00,"said ""rush"""

@@ -1,0 +1,43 @@
+namespace etl
+
+const INDEX_NAME: str = "generation.json"
+const PARTITIONS_NAME: str = "partitions"
+
+fn seal_generation(index: Generation) -> u64 {
+    let sealed = Generation {
+        version: index.version, generation: index.generation, plan_id: index.plan_id,
+        partitions: index.partitions.clone(), seal: 0
+    }
+    let encoded = std.bytes.Bytes.new()
+    encoded.push_str(std.json.encode(sealed))
+    std.hash.xxh64(encoded.view_of(), 0)
+}
+
+fn empty_generation(plan_id: u64) -> Generation {
+    Generation { version: INDEX_VERSION, generation: 0, plan_id: plan_id, partitions: [], seal: 0 }
+}
+
+fn load_generation(directory: str, plan_id: u64)
+    -> Generation needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, Refused } {
+    let path = "$directory/$INDEX_NAME"
+    if !std.sys.Fs.exists(path)? {
+        if !has_only_leftovers(directory, INDEX_NAME)? { fail Conflict {} }
+        return empty_generation(plan_id)
+    }
+    if std.sys.Fs.stat(path)?.len > MAX_INDEX_BYTES { fail Conflict {} }
+
+    let index = std.json.decode<Generation>(std.sys.Fs.read_text(path)?)?
+    if index.version != INDEX_VERSION || index.seal != seal_generation(index) { fail Conflict {} }
+    if index.plan_id != plan_id { fail Refused { code: "E_PLAN_CHANGED", partition: 0 } }
+    index
+}
+
+fn publish_generation(directory: str, mut index: Generation)
+    needs { std.sys.Fs } fails { std.sys.IoError, Conflict } {
+    index.seal = seal_generation(index)
+    let encoded = std.bytes.Bytes.new()
+    encoded.push_str(std.json.encode(index))
+    if encoded.len() > MAX_INDEX_BYTES { fail Conflict {} }
+    std.sys.Fs.write_durable("$directory/$INDEX_NAME", encoded.view_of(), .Stable)?
+}

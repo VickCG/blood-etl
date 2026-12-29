@@ -1,0 +1,476 @@
+{
+ "environment": {
+  "kernel": "6.8.0-155-generic",
+  "cpus": 2,
+  "cpu_model": "06/4e",
+  "memory": "MemTotal:        3037832 kB",
+  "free_bytes": 17964441600,
+  "filesystem": "ext4   /dev/sda1",
+  "limits": [
+   "MemoryMax=512M",
+   "MemorySwapMax=0",
+   "CPUQuota=100%"
+  ],
+  "cache": "cold",
+  "order": "rotated each round",
+  "duckdb_settings": "SET threads=1; SET memory_limit='384MB';",
+  "executables": {
+   "blood": "61e2a7ddf1cde6257aa77b565b338d7bffbbaa4dc3218c845b753f86422a7573",
+   "duckdb": "3ca23d333905e2cad6651cdc435283bc475bd769a95881a41a02c099f14d32f3"
+  },
+  "duckdb_version": "v1.4.3 (Andium) d1dc88f950"
+ },
+ "partitions": 101,
+ "history_bytes": 404000000,
+ "partition_rows": 20000,
+ "output": "match",
+ "medians": {
+  "blood_first": {
+   "median": 7.94,
+   "min": 6.14,
+   "max": 8.74
+  },
+  "blood_append": {
+   "median": 2.05,
+   "min": 1.36,
+   "max": 2.8
+  },
+  "blood_unchanged": {
+   "median": 1.98,
+   "min": 1.26,
+   "max": 2.07
+  },
+  "duckdb_new_partition": {
+   "median": 0.25,
+   "min": 0.16,
+   "max": 0.36
+  },
+  "duckdb_new_and_history_hash": {
+   "median": 2.89,
+   "min": 2.17,
+   "max": 3.18
+  },
+  "duckdb_full": {
+   "median": 6.34,
+   "min": 4.86,
+   "max": 6.85
+  }
+ },
+ "rounds": [
+  {
+   "first": {
+    "exit": 0,
+    "seconds": 8.74,
+    "sync_seconds": 0.04,
+    "user_seconds": 2.85,
+    "system_seconds": 1.06,
+    "rss_kib": 4992,
+    "cgroup_peak_bytes": 536870912,
+    "report": {
+     "generation": 1,
+     "partitions": 100,
+     "reused": 0,
+     "added": 100,
+     "rows": 2000000,
+     "rejected": 0,
+     "filtered": 1000000,
+     "verified_input_bytes": 400000000,
+     "verified_output_bytes": 0,
+     "transformed_bytes": 400000000,
+     "written_bytes": 273000000,
+     "complete": true
+    }
+   },
+   "append": {
+    "exit": 0,
+    "seconds": 2.8,
+    "sync_seconds": 0.034,
+    "user_seconds": 1.18,
+    "system_seconds": 0.67,
+    "rss_kib": 5120,
+    "cgroup_peak_bytes": 536870912,
+    "report": {
+     "generation": 2,
+     "partitions": 101,
+     "reused": 100,
+     "added": 1,
+     "rows": 2020000,
+     "rejected": 0,
+     "filtered": 1010000,
+     "verified_input_bytes": 404000000,
+     "verified_output_bytes": 273000000,
+     "transformed_bytes": 4000000,
+     "written_bytes": 2730000,
+     "complete": true
+    }
+   },
+   "unchanged": {
+    "exit": 0,
+    "seconds": 1.98,
+    "sync_seconds": 0.022,
+    "user_seconds": 1.12,
+    "system_seconds": 0.56,
+    "rss_kib": 4864,
+    "cgroup_peak_bytes": 536870912,
+    "report": {
+     "generation": 2,
+     "partitions": 101,
+     "reused": 101,
+     "added": 0,
+     "rows": 2020000,
+     "rejected": 0,
+     "filtered": 1010000,
+     "verified_input_bytes": 404000000,
+     "verified_output_bytes": 275730000,
+     "transformed_bytes": 0,
+     "written_bytes": 0,
+     "complete": true
+    }
+   },
+   "duckdb_incremental": {
+    "transform_seconds": 0.33,
+    "verify_history_seconds": 2.7,
+    "rss_kib": 37504,
+    "written_bytes": 2730000
+   },
+   "duckdb_full": {
+    "seconds": 6.85,
+    "rss_kib": 49544,
+    "written_bytes": 275730000
+   },
+   "added": "p100.csv"
+  },
+  {
+   "first": {
+    "exit": 0,
+    "seconds": 7.46,
+    "sync_seconds": 0.028,
+    "user_seconds": 3.01,
+    "system_seconds": 0.93,
+    "rss_kib": 4992,
+    "cgroup_peak_bytes": 536870912,
+    "report": {
+     "generation": 1,
+     "partitions": 100,
+     "reused": 0,
+     "added": 100,
+     "rows": 2000000,
+     "rejected": 0,
+     "filtered": 1000000,
+     "verified_input_bytes": 400000000,
+     "verified_output_bytes": 0,
+     "transformed_bytes": 400000000,
+     "written_bytes": 273000000,
+     "complete": true
+    }
+   },
+   "append": {
+    "exit": 0,
+    "seconds": 2.05,
+    "sync_seconds": 0.025,
+    "user_seconds": 1.12,
+    "system_seconds": 0.62,
+    "rss_kib": 4992,
+    "cgroup_peak_bytes": 536870912,
+    "report": {
+     "generation": 2,
+     "partitions": 101,
+     "reused": 100,
+     "added": 1,
+     "rows": 2020000,
+     "rejected": 0,
+     "filtered": 1010000,
+     "verified_input_bytes": 404000000,
+     "verified_output_bytes": 273000000,
+     "transformed_bytes": 4000000,
+     "written_bytes": 2730000,
+     "complete": true
+    }
+   },
+   "unchanged": {
+    "exit": 0,
+    "seconds": 2.07,
+    "sync_seconds": 0.03,
+    "user_seconds": 1.13,
+    "system_seconds": 0.63,
+    "rss_kib": 4736,
+    "cgroup_peak_bytes": 536870912,
+    "report": {
+     "generation": 2,
+     "partitions": 101,
+     "reused": 101,
+     "added": 0,
+     "rows": 2020000,
+     "rejected": 0,
+     "filtered": 1010000,
+     "verified_input_bytes": 404000000,
+     "verified_output_bytes": 275730000,
+     "transformed_bytes": 0,
+     "written_bytes": 0,
+     "complete": true
+    }
+   },
+   "duckdb_incremental": {
+    "transform_seconds": 0.25,
+    "verify_history_seconds": 2.93,
+    "rss_kib": 37504,
+    "written_bytes": 2730000
+   },
+   "duckdb_full": {
+    "seconds": 6.34,
+    "rss_kib": 52496,
+    "written_bytes": 275730000
+   },
+   "added": "p100.csv"
+  },
+  {
+   "first": {
+    "exit": 0,
+    "seconds": 7.94,
+    "sync_seconds": 0.041,
+    "user_seconds": 3.07,
+    "system_seconds": 1.04,
+    "rss_kib": 5120,
+    "cgroup_peak_bytes": 536870912,
+    "report": {
+     "generation": 1,
+     "partitions": 100,
+     "reused": 0,
+     "added": 100,
+     "rows": 2000000,
+     "rejected": 0,
+     "filtered": 1000000,
+     "verified_input_bytes": 400000000,
+     "verified_output_bytes": 0,
+     "transformed_bytes": 400000000,
+     "written_bytes": 273000000,
+     "complete": true
+    }
+   },
+   "append": {
+    "exit": 0,
+    "seconds": 2.05,
+    "sync_seconds": 0.03,
+    "user_seconds": 1.13,
+    "system_seconds": 0.57,
+    "rss_kib": 5120,
+    "cgroup_peak_bytes": 536870912,
+    "report": {
+     "generation": 2,
+     "partitions": 101,
+     "reused": 100,
+     "added": 1,
+     "rows": 2020000,
+     "rejected": 0,
+     "filtered": 1010000,
+     "verified_input_bytes": 404000000,
+     "verified_output_bytes": 273000000,
+     "transformed_bytes": 4000000,
+     "written_bytes": 2730000,
+     "complete": true
+    }
+   },
+   "unchanged": {
+    "exit": 0,
+    "seconds": 2.07,
+    "sync_seconds": 0.019,
+    "user_seconds": 1.2,
+    "system_seconds": 0.58,
+    "rss_kib": 4608,
+    "cgroup_peak_bytes": 536870912,
+    "report": {
+     "generation": 2,
+     "partitions": 101,
+     "reused": 101,
+     "added": 0,
+     "rows": 2020000,
+     "rejected": 0,
+     "filtered": 1010000,
+     "verified_input_bytes": 404000000,
+     "verified_output_bytes": 275730000,
+     "transformed_bytes": 0,
+     "written_bytes": 0,
+     "complete": true
+    }
+   },
+   "duckdb_incremental": {
+    "transform_seconds": 0.22,
+    "verify_history_seconds": 2.64,
+    "rss_kib": 37632,
+    "written_bytes": 2730000
+   },
+   "duckdb_full": {
+    "seconds": 6.41,
+    "rss_kib": 50156,
+    "written_bytes": 275730000
+   },
+   "added": "p100.csv"
+  },
+  {
+   "first": {
+    "exit": 0,
+    "seconds": 8.04,
+    "sync_seconds": 0.05,
+    "user_seconds": 3.05,
+    "system_seconds": 0.95,
+    "rss_kib": 4992,
+    "cgroup_peak_bytes": 536870912,
+    "report": {
+     "generation": 1,
+     "partitions": 100,
+     "reused": 0,
+     "added": 100,
+     "rows": 2000000,
+     "rejected": 0,
+     "filtered": 1000000,
+     "verified_input_bytes": 400000000,
+     "verified_output_bytes": 0,
+     "transformed_bytes": 400000000,
+     "written_bytes": 273000000,
+     "complete": true
+    }
+   },
+   "append": {
+    "exit": 0,
+    "seconds": 1.99,
+    "sync_seconds": 0.032,
+    "user_seconds": 1.12,
+    "system_seconds": 0.59,
+    "rss_kib": 5120,
+    "cgroup_peak_bytes": 536870912,
+    "report": {
+     "generation": 2,
+     "partitions": 101,
+     "reused": 100,
+     "added": 1,
+     "rows": 2020000,
+     "rejected": 0,
+     "filtered": 1010000,
+     "verified_input_bytes": 404000000,
+     "verified_output_bytes": 273000000,
+     "transformed_bytes": 4000000,
+     "written_bytes": 2730000,
+     "complete": true
+    }
+   },
+   "unchanged": {
+    "exit": 0,
+    "seconds": 1.97,
+    "sync_seconds": 0.03,
+    "user_seconds": 1.12,
+    "system_seconds": 0.57,
+    "rss_kib": 4864,
+    "cgroup_peak_bytes": 536870912,
+    "report": {
+     "generation": 2,
+     "partitions": 101,
+     "reused": 101,
+     "added": 0,
+     "rows": 2020000,
+     "rejected": 0,
+     "filtered": 1010000,
+     "verified_input_bytes": 404000000,
+     "verified_output_bytes": 275730000,
+     "transformed_bytes": 0,
+     "written_bytes": 0,
+     "complete": true
+    }
+   },
+   "duckdb_incremental": {
+    "transform_seconds": 0.36,
+    "verify_history_seconds": 2.53,
+    "rss_kib": 37632,
+    "written_bytes": 2730000
+   },
+   "duckdb_full": {
+    "seconds": 4.86,
+    "rss_kib": 51504,
+    "written_bytes": 275730000
+   },
+   "added": "p100.csv"
+  },
+  {
+   "first": {
+    "exit": 0,
+    "seconds": 6.14,
+    "sync_seconds": 0.039,
+    "user_seconds": 1.96,
+    "system_seconds": 0.75,
+    "rss_kib": 5120,
+    "cgroup_peak_bytes": 536870912,
+    "report": {
+     "generation": 1,
+     "partitions": 100,
+     "reused": 0,
+     "added": 100,
+     "rows": 2000000,
+     "rejected": 0,
+     "filtered": 1000000,
+     "verified_input_bytes": 400000000,
+     "verified_output_bytes": 0,
+     "transformed_bytes": 400000000,
+     "written_bytes": 273000000,
+     "complete": true
+    }
+   },
+   "append": {
+    "exit": 0,
+    "seconds": 1.36,
+    "sync_seconds": 0.022,
+    "user_seconds": 0.7,
+    "system_seconds": 0.43,
+    "rss_kib": 5120,
+    "cgroup_peak_bytes": 536870912,
+    "report": {
+     "generation": 2,
+     "partitions": 101,
+     "reused": 100,
+     "added": 1,
+     "rows": 2020000,
+     "rejected": 0,
+     "filtered": 1010000,
+     "verified_input_bytes": 404000000,
+     "verified_output_bytes": 273000000,
+     "transformed_bytes": 4000000,
+     "written_bytes": 2730000,
+     "complete": true
+    }
+   },
+   "unchanged": {
+    "exit": 0,
+    "seconds": 1.26,
+    "sync_seconds": 0.032,
+    "user_seconds": 0.71,
+    "system_seconds": 0.39,
+    "rss_kib": 4736,
+    "cgroup_peak_bytes": 536870912,
+    "report": {
+     "generation": 2,
+     "partitions": 101,
+     "reused": 101,
+     "added": 0,
+     "rows": 2020000,
+     "rejected": 0,
+     "filtered": 1010000,
+     "verified_input_bytes": 404000000,
+     "verified_output_bytes": 275730000,
+     "transformed_bytes": 0,
+     "written_bytes": 0,
+     "complete": true
+    }
+   },
+   "duckdb_incremental": {
+    "transform_seconds": 0.16,
+    "verify_history_seconds": 2.01,
+    "rss_kib": 37632,
+    "written_bytes": 2730000
+   },
+   "duckdb_full": {
+    "seconds": 5.41,
+    "rss_kib": 49656,
+    "written_bytes": 275730000
+   },
+   "added": "p100.csv"
+  }
+ ]
+}

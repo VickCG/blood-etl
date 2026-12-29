@@ -237,5 +237,72 @@ class ParquetCase(Case):
             super().resume(run, expected)
 
 
+WIDE_HEADER = ("unused", "id", "keep", "name")
+
+
+def selection_row(number):
+    identity = "bad" if number % 700 == 0 else number
+    name = "a" * 1000
+    return f'x,{identity},{0 if number % 11 == 0 else 1},"{name}, quoted"\n'
+
+
+def selection_plan(source, out):
+    fields = ("id", "keep", "name")
+    columns = [dict(field=f, alias=f, trim=False, required=True) for f in fields]
+    kinds = dict(id=("integer", None), keep=("string", "1"), name=("string", None))
+    rules = [dict(kind=kinds[f][0], casing="keep", fallback=None, equals=kinds[f][1])
+             for f in fields]
+    plan = dict(version=2, input=source, directory=str(out), format="csv", output="jsonl",
+                columns=columns)
+    return dict(plan=plan, header=True, rules=rules, source_columns=list(WIDE_HEADER))
+
+
+def write_selection(path, numbers):
+    path.write_text(",".join(WIDE_HEADER) + "\n" + "".join(map(selection_row, numbers)))
+
+
+class SelectionCase(DirectoryCase):
+    """A filtered column selection with rejected rows."""
+
+    name = "selection"
+
+    def prepare(self):
+        source = self.inputs / "selection.csv"
+        write_selection(source, range(1, ROWS + 1))
+        plan = selection_plan(str(source), self.out)
+        (self.inputs / "selection.json").write_text(json.dumps(plan))
+
+    def arguments(self):
+        return ["run", str(self.inputs / "selection.json")]
+
+
+class RefreshCase(Case):
+    """A first refresh of two partitions: the index is empty or complete, never partial."""
+
+    name = "refresh"
+
+    def prepare(self):
+        sources = [self.inputs / "january.csv", self.inputs / "february.csv"]
+        write_selection(sources[0], range(1, ROWS + 1))
+        write_selection(sources[1], range(ROWS + 1, 2 * ROWS + 1))
+        plan = dict(selection_plan("", self.out), partitions=[str(path) for path in sources])
+        (self.inputs / "refresh.json").write_text(json.dumps(plan))
+
+    def arguments(self):
+        return ["refresh", str(self.inputs / "refresh.json")]
+
+    def published(self):
+        index = self.out / "generation.json"
+        listed = json.loads(index.read_text())["partitions"] if index.exists() else []
+        names = [f"{partition['directory']}/{kind}-{number}.jsonl" for partition in listed
+                 for number in range(partition["parts"]) for kind in ("part", "reject")]
+        files = {name: (self.out / name).read_bytes() for name in names}
+        return dict(files, index=listed)
+
+    def check_after_failure(self, expected):
+        assert self.published() in ({"index": []}, expected), "a partial generation is visible"
+
+
 CASES = [LegacyCase, PipelineCase, MultiPartCase, PackedMultiPartCase, SqliteExportCase,
-         SqliteLoadCase, SqliteColumnLoadCase, SqliteJobCase, ParquetCase]
+         SqliteLoadCase, SqliteColumnLoadCase, SqliteJobCase, ParquetCase, SelectionCase,
+         RefreshCase]

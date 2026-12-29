@@ -16,5 +16,6 @@ pub enum Outcome {
 pub struct Projection {
     pub pipeline: Pipeline
     pub order: Vec<u64>
+    pub width: u64
     pub blank_nulls: Vec<bool>
 }

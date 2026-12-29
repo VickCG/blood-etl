@@ -104,6 +104,10 @@ def tool_environment(tools):
 
 
 COMMANDS = dict(blood=blood_command, duckdb=duckdb_command, sling=sling_command)
+MACHINE_KEYS = ["kernel", "cpus", "memory_max", "cpu_quota", "cpu_max_in_scope", "seed", "order",
+                "page_cache"]
+TOOL_KEYS = dict(blood=["blood_etl_sha256"], duckdb=["duckdb", "duckdb_settings"],
+                 sling=["sling", "sling_settings"])
 
 
 def part_paths(out):
@@ -193,48 +197,105 @@ def version(command):
     return (done.stdout + done.stderr).strip()[-200:]
 
 
-def describe(tools):
-    memory = Path("/proc/meminfo").read_text().splitlines()[0]
+def read_memory():
+    return Path("/proc/meminfo").read_text().splitlines()[0]
+
+
+def describe_machine():
     quota = subprocess.run(scoped(["sh", "-c",
                                    'cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/cpu.max']),
                            capture_output=True, text=True, check=True).stdout.strip()
-    sling = subprocess.run([tools.sling, "--version"], capture_output=True, text=True,
-                           env=tool_environment(tools))
-    return dict(kernel=platform.release(), cpus=os.cpu_count(), memory=memory,
-                memory_max=MEMORY_MAX, cpu_quota=CPU_QUOTA, cpu_max_in_scope=quota,
-                duckdb=version([tools.duckdb, "--version"]),
-                sling=(sling.stdout + sling.stderr).strip()[-200:],
-                blood_etl_sha256=raw_digest([Path(tools.blood)]), seed=SEED,
-                duckdb_settings="threads=1, memory_limit=384MB", sling_settings="GOMAXPROCS=1",
+    return dict(kernel=platform.release(), cpus=os.cpu_count(), memory=read_memory(),
+                memory_max=MEMORY_MAX, cpu_quota=CPU_QUOTA, cpu_max_in_scope=quota, seed=SEED,
                 order="rotated each round", page_cache="dropped before every run")
+
+
+def describe_blood(tools):
+    return dict(blood_etl_sha256=raw_digest([Path(tools.blood)]))
+
+
+def describe_duckdb(tools):
+    return dict(duckdb=version([tools.duckdb, "--version"]),
+                duckdb_settings="threads=1, memory_limit=384MB")
+
+
+def describe_sling(tools):
+    done = subprocess.run([tools.sling, "--version"], capture_output=True, text=True,
+                          env=tool_environment(tools))
+    return dict(sling=(done.stdout + done.stderr).strip()[-200:], sling_settings="GOMAXPROCS=1")
+
+
+DESCRIPTIONS = dict(blood=describe_blood, duckdb=describe_duckdb, sling=describe_sling)
+
+
+def describe(tools):
+    environment = describe_machine()
+    for name in tools.names:
+        environment.update(DESCRIPTIONS[name](tools))
+    return environment
+
+
+def read_previous(path):
+    try:
+        previous = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"Cannot resume: the report {path} is unreadable: {error}")
+    sections = dict(environment=dict, input=dict, runs=list)
+    if not isinstance(previous, dict) or any(
+            not isinstance(previous.get(key), kind) for key, kind in sections.items()):
+        raise SystemExit(f"Cannot resume: {path} is not a report of this benchmark")
+    return previous
+
+
+def check_compatible(previous, current, names):
+    if previous["input"] != current["input"]:
+        raise SystemExit("Cannot resume: the input differs from the earlier report. "
+                         "Use the same --size-mib or a new --report")
+    for key in MACHINE_KEYS + [key for name in names for key in TOOL_KEYS[name]]:
+        if key not in previous["environment"]:
+            raise SystemExit(f"Cannot resume: the earlier report does not record {key}. "
+                             "Use a new --report")
+        if previous["environment"][key] != current["environment"][key]:
+            raise SystemExit(f"Cannot resume: {key} differs from the earlier report. "
+                             "Use a new --report")
 
 
 def load_report(tools, expected):
     report = dict(environment=describe(tools), input=expected, runs=[])
     if not tools.resume or not tools.report.exists():
         return report
-    previous = json.loads(tools.report.read_text())
-    for key in ("blood_etl_sha256", "duckdb", "sling"):
-        assert previous["environment"][key] == report["environment"][key], key
-    assert previous["input"] == expected, "input differs from the earlier report"
+    previous = read_previous(tools.report)
+    check_compatible(previous, report, tools.names)
     return previous
+
+
+def resolve_tool(parser, tools, name):
+    given = getattr(tools, name)
+    if given is None:
+        parser.error(f"--{name} is required because {name} is selected")
+    path = Path(given).resolve()
+    if not path.is_file() or not os.access(path, os.X_OK):
+        parser.error(f"--{name} is not an executable file: {given}")
+    setattr(tools, name, str(path))
 
 
 def parse_arguments():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("blood", "duckdb", "sling"):
-        parser.add_argument(f"--{name}", required=True)
+    for name in COMMANDS:
+        parser.add_argument(f"--{name}", help=f"path of {name}, needed when it is selected")
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--size-mib", type=int, default=2048)
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--workload", choices=WORKLOADS, action="append")
-    parser.add_argument("--tool", choices=list(COMMANDS), action="append")
+    parser.add_argument("--tool", choices=list(COMMANDS), action="append",
+                        help="repeat to select tools, default all")
     parser.add_argument("--resume", action="store_true", help="keep the runs already in --report")
     tools = parser.parse_args()
     tools.work = tools.work.resolve()
-    for name in ("blood", "duckdb", "sling"):
-        setattr(tools, name, str(Path(getattr(tools, name)).resolve()))
+    tools.names = list(dict.fromkeys(tools.tool or COMMANDS))
+    for name in tools.names:
+        resolve_tool(parser, tools, name)
     return tools
 
 
@@ -242,7 +303,7 @@ def main():
     tools = parse_arguments()
     (tools.work / "home").mkdir(parents=True, exist_ok=True)
     paths, expected = generate(tools.work, tools.size_mib * 1024 * 1024)
-    names = tools.tool or list(COMMANDS)
+    names = tools.names
     if "sling" in names:
         add_header(paths["csv"])
     report = load_report(tools, expected)
@@ -265,10 +326,13 @@ def main():
                     output = verified[key]
                 report["runs"].append(dict(workload=workload, tool=tool, run=number,
                                            output=output, **result))
-                report["summary"] = summarize(report["runs"])
+                report["summary"] = summarize(
+                    [run for run in report["runs"] if run["tool"] in names])
                 tools.report.write_text(json.dumps(report, indent=1) + "\n")
                 print(workload, tool, number, result["seconds"], "s", output, flush=True)
     shutil.rmtree(tools.work / "attempt", ignore_errors=True)
+    report["summary"] = summarize([run for run in report["runs"] if run["tool"] in names])
+    tools.report.write_text(json.dumps(report, indent=1) + "\n")
     print(json.dumps(report["summary"], indent=1))
 
 

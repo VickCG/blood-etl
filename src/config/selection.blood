@@ -1,0 +1,56 @@
+namespace etl
+
+const MAX_SOURCE_COLUMNS: u64 = 512
+
+fn parse_source_columns(root: std.json.DocNode) -> Vec<str> fails { InvalidPlan } {
+    let names: Vec<str> = []
+    let .Some(node) = root.get("source_columns") else { return names }
+    if !node.is_array() || node.len() == 0 || node.len() > MAX_SOURCE_COLUMNS { fail InvalidPlan {} }
+    for index in 0..node.len() { names.push(require_name(node.at(index))?) }
+    names
+}
+
+fn require_name(node: Option<std.json.DocNode>) -> str fails { InvalidPlan } {
+    if node is .Some(member) && member.as_str() is .Some(name) && name != "" {
+        return name.clone()
+    }
+    fail InvalidPlan {}
+}
+
+fn validate_selection(pipeline: Pipeline, source_columns: Vec<str>) fails { InvalidPlan } {
+    if source_columns.len() == 0 { return }
+    if !pipeline.header { fail InvalidPlan {} }
+
+    let declared = declare_names(source_columns)?
+    for index in 0..pipeline.plan.columns.len() {
+        if !declared.contains_str(pipeline.plan.columns[index].field) { fail InvalidPlan {} }
+    }
+}
+
+fn declare_names(names: Vec<str>) -> Map<str, bool> fails { InvalidPlan } {
+    let declared: Map<str, bool> = std.Map.new()
+    for index in 0..names.len() {
+        if declared.contains_str(names[index]) { fail InvalidPlan {} }
+        declared.put(names[index].clone(), true)
+    }
+    declared
+}
+
+test "a selection declares every source name once and needs a header" {
+    let columns = r#""columns":[{"field":"b","alias":"b","trim":false,"required":false}]"#
+    let rules = r#""rules":[{"kind":"string","casing":"keep","fallback":null,"equals":null}]"#
+    let inner = r#""version":2,"input":"a.csv","directory":"out","format":"csv","output":"jsonl""#
+    let outer = "\"plan\":{$inner,$columns},\"header\":true,$rules"
+
+    let good: Option<RunSpec> = try parse_plan("{$outer,\"source_columns\":[\"a\",\"b\"]}")
+    let twice: Option<RunSpec> = try parse_plan("{$outer,\"source_columns\":[\"b\",\"b\"]}")
+    let unknown: Option<RunSpec> = try parse_plan("{$outer,\"source_columns\":[\"a\"]}")
+    let empty: Option<RunSpec> = try parse_plan("{$outer,\"source_columns\":[]}")
+    let strict: Option<RunSpec> = try parse_plan("{$outer}")
+
+    assert good is .Some(spec) && source_width(spec) == 2
+    assert twice is .None
+    assert unknown is .None
+    assert empty is .None
+    assert strict is .Some(plain) && source_width(plain) == 1
+}

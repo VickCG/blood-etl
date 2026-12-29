@@ -146,10 +146,54 @@ The export now asks PostgreSQL, in the same snapshot, for the row count and byte
 
 A directory exported by an earlier build during a full or failing disk may already miss rows. Export it again into a new directory.
 
+## Column selection and refresh, 2026-12-29
+
+Run on the release build with [column selection](typed-pipelines.md#selecting-columns-from-a-wider-csv) and [refresh](refresh.md), executable SHA-256 `61e2a7ddf1cde6257aa77b565b338d7bffbbaa4dc3218c845b753f86422a7573`, on Ubuntu 24.04 x86-64 virtual machines.
+
+### Commit boundaries
+
+| Step, in order | State if interrupted here |
+| --- | --- |
+| Create the first manifest: temporary file, sync, rename, directory sync | Empty directory, or a temporary file that the next run ignores |
+| Write the part and its rejects to temporary files | Temporary files only, cursor unchanged |
+| Sync both temporary files on a background thread | The same |
+| Sync and rename the part, sync the directory | A part that no manifest lists. It is written again |
+| Sync and rename the rejects, sync the directory | Part and rejects that no manifest lists. Both are written again |
+| Replace the manifest: temporary file, sync, rename, directory sync | The old or the new manifest, never a partial one |
+| Exit after the completion marker | Complete. A rerun changes nothing |
+| Refresh: write an empty index before the first partition | No index and an empty directory, or an empty index |
+| Refresh: run each new partition | The previous index stays; an unfinished partition resumes like a run |
+| Refresh: replace `generation.json` | The old or the new generation |
+
+### What was exercised
+
+| Test | Interruptions | Result |
+| --- | --- | --- |
+| [projection_recovery_test.py](../tests/projection_recovery_test.py): filtered selection with rejects, 4 parts, `jsonl` and `jsonl.zst` | Per format, a kill at each of 28 `fsync` and 14 `renameat` calls, an `EIO` at each of them, a kill after completion, `ENOSPC`, kills early, halfway and before the last part, stale temporary files | Every resume matched the uninterrupted run |
+| The same test, refusals | Missing and shortened committed files, a second writer, a changed selection and a changed filter | Refused with exit 1, directory unchanged, no row content on standard error |
+| [refresh_test.py](../tests/refresh_test.py) | Kills and errors at every `fsync` and `renameat` of an append, sampled `ENOSPC` from `write` and `openat`, kills during the first refresh, damaged, newer and lost index | A readable generation at every point, and the same result after rerun |
+| [disk_full_test.py](../tests/disk_full_test.py) with the added `selection` and `refresh` cases, PostgreSQL 16 present | Injected `ENOSPC` and a full 64 MiB volume | No trial broken, [report](../experiments/recovery/2026-12-29-selection-refresh-disk-full.json) |
+| [recovery_test.py](../tests/recovery_test.py), 2 GiB typed JSONL | 30 kills | Matched the uninterrupted run and the independent reference, [report](../experiments/recovery/2026-12-29-selection-refresh-recovery.json). Uninterrupted 6.0 s, restart to first new commit 0.48–0.86 s, peak RSS 6,272 KiB |
+
+[part_recovery_test.py](../tests/part_recovery_test.py), [first_checkpoint_test.py](../tests/first_checkpoint_test.py), [refusal_test.py](../tests/refusal_test.py) and [upgrade_test.py](../tests/upgrade_test.py) with `v0.1.0-alpha.1` passed on the same executable.
+
+### Restart cost of a column selection
+
+3 of 100 CSV columns, keeping half the rows: 1,500,000 rows, 811,507,192 input bytes, 38,735,726 output bytes, 7 parts, on one of the machines above without resource limits. A part closes after 128 MiB of input here, which bounds the replay. Median of three kills at each point, [raw result](../experiments/recovery/2026-12-29-selection-replay.json).
+
+| Killed | Committed parts | Input read again | Time to finish |
+| --- | --- | --- | --- |
+| Not killed | 0 | all | 3.36 s |
+| After the first part | 1 | 677 MB | 1.43 s |
+| Halfway | 3 | 409 MB | 1.24 s |
+| Before the last part | 6 | 6 MB | 0.05 s |
+
+The times are smaller than the uninterrupted run scaled by the input left, because a restarted run reads cached input. Checking a complete run, which reads every committed byte, took 0.013 s. Verification grows with committed output, so it costs more when the output is as large as the input.
+
 ## Not covered
 
 - Power loss and network filesystems. A process kill does not show that data survives a power cut.
-- CSV input, including kills around quoted multi-line records.
+- Kills around quoted multi-line CSV records.
 - Interruptions of the legacy two-path runner and of connector exports after their first checkpoint.
 - More than one seed, or memory including filesystem cache.
 - Full-width output. The plan drops a padding column so the run fits the test disk.

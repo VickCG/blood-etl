@@ -5,29 +5,36 @@ pub struct PipelineRun {
     pub progress: Progress
     pub cursor: Cursor
     pub input_bytes: u64
+    pub meter: Meter
 }
 
-fn read_order(input: std.os.Fd, mut cursor: Cursor, pipeline: Pipeline)
+fn read_order(input: std.os.Fd, mut cursor: Cursor, spec: RunSpec)
     -> Vec<u64> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
-    if pipeline.header {
+    if spec.pipeline.header {
         if next_record(input, mut cursor, "csv")? is .Some(header) {
-            return resolve_header(header, pipeline.plan.columns)?
+            return order_from_header(header, spec)?
         }
         fail Conflict {}
     }
     let order: Vec<u64> = []
-    for index in 0..pipeline.plan.columns.len() { order.push(index) }
+    for index in 0..spec.pipeline.plan.columns.len() { order.push(index) }
     order
 }
 
-fn prepare_run(input: std.os.Fd, pipeline: Pipeline, blank_nulls: Vec<bool>)
+fn order_from_header(header: str, spec: RunSpec) -> Vec<u64> fails { Conflict } {
+    let columns = spec.pipeline.plan.columns.clone()
+    if spec.source_columns.len() == 0 { return resolve_header(header, columns)? }
+    resolve_selection(header, columns, spec.source_columns)?
+}
+
+fn prepare_run(input: std.os.Fd, spec: RunSpec)
     -> PipelineRun needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
     let metadata = std.sys.Fs.stat_fd(input)?
     if !(metadata.kind is .File) { fail Conflict {} }
 
     let cursor = new_cursor(0)
-    let order = read_order(input, mut cursor, pipeline)?
-    let progress = restore_progress(pipeline, metadata)?
+    let order = read_order(input, mut cursor, spec)?
+    let progress = restore_progress(spec, metadata)?
     if progress.offset > 0 {
         if progress.offset < cursor.offset { fail Conflict {} }
         cursor = new_cursor(progress.offset)
@@ -35,27 +42,30 @@ fn prepare_run(input: std.os.Fd, pipeline: Pipeline, blank_nulls: Vec<bool>)
 
     PipelineRun {
         projection: Projection {
-            pipeline: pipeline.clone(), order: order, blank_nulls: blank_nulls.clone()
+            pipeline: spec.pipeline.clone(), order: order, width: source_width(spec),
+            blank_nulls: spec.blank_nulls.clone()
         },
-        progress: progress, cursor: cursor, input_bytes: metadata.len
+        progress: progress, cursor: cursor, input_bytes: metadata.len, meter: new_meter(false)
     }
 }
 
-fn run_pipeline(pipeline: Pipeline, blank_nulls: Vec<bool>)
-    -> Progress needs { std.sys.Fs, std.tasks.Tasks }
+fn run_pipeline(spec: RunSpec, meter: Meter)
+    -> Progress needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
-    let directory = pipeline.plan.directory.clone()
+    let directory = spec.pipeline.plan.directory.clone()
     let lock = std.sys.Fs.open(directory, .Read)?
     defer std.sys.Fs.close_quiet(move lock)
     std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
 
-    let input = std.sys.Fs.open(pipeline.plan.input, .ReadNonBlockNoFollow)?
+    let input = std.sys.Fs.open(spec.pipeline.plan.input, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move input)
-    let job = prepare_run(input, pipeline, blank_nulls)?
+    let job = prepare_run(input, spec)?
+    job.meter = meter
+    start_meter(mut job.meter, job.progress, job.input_bytes)
 
     write_parts(input, mut job)?
 
-    let current = std.sys.Fs.stat(pipeline.plan.input)?
+    let current = std.sys.Fs.stat(spec.pipeline.plan.input)?
     if identify_source(current) != job.progress.source { fail Conflict {} }
     if !job.progress.complete {
         job.progress.offset = job.cursor.offset
@@ -63,5 +73,6 @@ fn run_pipeline(pipeline: Pipeline, blank_nulls: Vec<bool>)
         job.progress.seal = state_seal(job.progress)
         checkpoint("$directory/manifest.json", job.progress)?
     }
+    finish_meter(mut job.meter, job.progress)
     job.progress
 }

@@ -105,6 +105,10 @@ jobs:
       - run: python3 tests/streams_postgres_test.py ./blood-etl
       - run: python3 tests/compression_test.py ./blood-etl
       - run: python3 tests/part_recovery_test.py ./blood-etl
+      - run: python3 tests/filter_test.py ./blood-etl
+      - run: python3 tests/cli_test.py ./blood-etl
+      - run: python3 tests/parser_paths_test.py ./blood-etl
+      - run: python3 tests/projection_recovery_test.py ./blood-etl
       - name: Resume jobs that the previous release started
         run: |
           name="blood-etl-$PREVIOUS_VERSION-linux-x86_64-v3"
@@ -113,6 +117,7 @@ jobs:
           echo "$PREVIOUS_SHA256  $archive" | sha256sum -c
           tar -xzf "$archive" -C "$RUNNER_TEMP"
           python3 tests/upgrade_test.py ./blood-etl "$RUNNER_TEMP/$name/blood-etl"
+          python3 tests/refresh_test.py ./blood-etl "$RUNNER_TEMP/$name/blood-etl"
 
   recovery:
     needs: build

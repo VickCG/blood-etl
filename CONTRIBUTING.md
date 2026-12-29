@@ -28,11 +28,18 @@ python3 tests/typed_test.py ./blood-etl
 python3 tests/pending_export_test.py ./blood-etl
 python3 tests/first_checkpoint_test.py ./blood-etl
 python3 tests/refusal_test.py ./blood-etl
+python3 tests/filter_test.py ./blood-etl
+python3 tests/cli_test.py ./blood-etl
+python3 tests/parser_paths_test.py ./blood-etl
+python3 tests/projection_recovery_test.py ./blood-etl
+python3 tests/refresh_test.py ./blood-etl
+python3 tests/oracle_test.py
+python3 tests/compare_benchmark_test.py
 ```
 
 | Test | Also needs |
 | --- | --- |
-| first_checkpoint_test.py | strace |
+| first_checkpoint_test.py, filter_test.py, projection_recovery_test.py, refresh_test.py | strace |
 | connector_test.py | PostgreSQL server tools, psql, DuckDB and PyArrow |
 | disk_full_test.py | strace, passwordless sudo, mkfs.ext4, DuckDB and PyArrow. See [recovery](docs/recovery.md) |
 | recovery_test.py | strace, GNU time, systemd user scopes. See [recovery](docs/recovery.md) |

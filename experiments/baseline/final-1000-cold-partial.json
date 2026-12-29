@@ -1,0 +1,141 @@
+{
+ "environment": {
+  "kernel": "6.8.0-155-generic",
+  "cpus": 2,
+  "cpu_model": "06/4e",
+  "memory": "MemTotal:        3037832 kB",
+  "free_bytes": 18923900928,
+  "filesystem": "ext4   /dev/sda1",
+  "limits": [
+   "MemoryMax=512M",
+   "MemorySwapMax=0",
+   "CPUQuota=100%"
+  ],
+  "cache": "cold",
+  "order": "rotated each round",
+  "duckdb_settings": "SET threads=1; SET memory_limit='384MB';",
+  "executables": {
+   "final": "61e2a7ddf1cde6257aa77b565b338d7bffbbaa4dc3218c845b753f86422a7573",
+   "duckdb": "3ca23d333905e2cad6651cdc435283bc475bd769a95881a41a02c099f14d32f3"
+  },
+  "duckdb_version": "v1.4.3 (Andium) d1dc88f950"
+ },
+ "queries": {
+  "full": "SELECT * FROM read_csv('INPUT', header=false, auto_detect=false, delim=',', quote='\"', escape='\"', nullstr='\\x01', columns={'id': 'VARCHAR', 'name': 'VARCHAR', 'city': 'VARCHAR', 'status': 'VARCHAR', 'amount': 'VARCHAR', 'created': 'VARCHAR', 'active': 'VARCHAR', 'note': 'VARCHAR'})"
+ },
+ "runs": [
+  {
+   "case": "full",
+   "engine": "final",
+   "run": 0,
+   "rows": 5000000,
+   "input_bytes": 1000000000,
+   "output_bytes": 1405000000,
+   "output": "match",
+   "exit": 0,
+   "seconds": 14.99,
+   "sync_seconds": 0.012,
+   "user_seconds": 6.59,
+   "system_seconds": 3.83,
+   "rss_kib": 4864,
+   "cgroup_peak_bytes": 536870912
+  },
+  {
+   "case": "full",
+   "engine": "duckdb",
+   "run": 0,
+   "rows": 5000000,
+   "input_bytes": 1000000000,
+   "output_bytes": 1405000000,
+   "output": "match",
+   "exit": 0,
+   "seconds": 17.83,
+   "sync_seconds": 1.205,
+   "user_seconds": 12.61,
+   "system_seconds": 3.7,
+   "rss_kib": 101248,
+   "cgroup_peak_bytes": 536870912
+  },
+  {
+   "case": "full",
+   "engine": "duckdb",
+   "run": 1,
+   "rows": 5000000,
+   "input_bytes": 1000000000,
+   "output_bytes": 1405000000,
+   "output": "match",
+   "exit": 0,
+   "seconds": 17.2,
+   "sync_seconds": 1.219,
+   "user_seconds": 12.44,
+   "system_seconds": 3.28,
+   "rss_kib": 100992,
+   "cgroup_peak_bytes": 536870912
+  },
+  {
+   "case": "full",
+   "engine": "final",
+   "run": 1,
+   "rows": 5000000,
+   "input_bytes": 1000000000,
+   "output_bytes": 1405000000,
+   "output": "match",
+   "exit": 0,
+   "seconds": 9.43,
+   "sync_seconds": 0.017,
+   "user_seconds": 5.12,
+   "system_seconds": 2.36,
+   "rss_kib": 4992,
+   "cgroup_peak_bytes": 536870912
+  },
+  {
+   "case": "full",
+   "engine": "final",
+   "run": 2,
+   "rows": 5000000,
+   "input_bytes": 1000000000,
+   "output_bytes": 1405000000,
+   "output": "match",
+   "exit": 0,
+   "seconds": 13.42,
+   "sync_seconds": 0.017,
+   "user_seconds": 6.17,
+   "system_seconds": 3.39,
+   "rss_kib": 4864,
+   "cgroup_peak_bytes": 536870912
+  }
+ ],
+ "summary": [
+  {
+   "case": "full",
+   "engine": "final",
+   "runs": 3,
+   "verified": 3,
+   "median_seconds": 13.42,
+   "min_seconds": 9.43,
+   "max_seconds": 14.99,
+   "median_sync_seconds": 0.017,
+   "input_mb_per_second": 74.5,
+   "rows_per_second": 372578,
+   "max_rss_kib": 4992,
+   "max_cgroup_peak_bytes": 536870912
+  },
+  {
+   "case": "full",
+   "engine": "duckdb",
+   "runs": 2,
+   "verified": 2,
+   "median_seconds": 17.515,
+   "min_seconds": 17.2,
+   "max_seconds": 17.83,
+   "median_sync_seconds": 1.2120000000000002,
+   "input_mb_per_second": 57.1,
+   "rows_per_second": 285470,
+   "max_rss_kib": 101248,
+   "max_cgroup_peak_bytes": 536870912
+  }
+ ],
+ "speedup_over_duckdb": {
+  "full final": 1.31
+ }
+}

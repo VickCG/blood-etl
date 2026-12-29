@@ -73,7 +73,7 @@ fn transform_next(input: std.os.Fd, mut job: PipelineRun, mut batch: Batch)
 }
 
 fn fill_part(input: std.os.Fd, mut job: PipelineRun, files: PartFiles)
-    -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
+    -> u64 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Conflict } {
     let batch = new_batch(job.projection)
     let digest = std.hash.Xxh64.new(job.progress.checksum)
     let start = job.cursor.offset
@@ -84,6 +84,7 @@ fn fill_part(input: std.os.Fd, mut job: PipelineRun, files: PartFiles)
         if written + batch.accepted.len() + batch.rejected.len() >= TARGET_PART_BYTES { break }
 
         transform_next(input, mut job, mut batch)?
+        observe_record(mut job.meter, job.cursor.offset, job.progress.rows)
 
         if batch.accepted.len() >= FLUSH_BYTES {
             written += flush_accepted(files.accepted, mut batch, mut digest)?
@@ -100,7 +101,7 @@ fn fill_part(input: std.os.Fd, mut job: PipelineRun, files: PartFiles)
 }
 
 fn fill_or_abort(input: std.os.Fd, mut job: PipelineRun, move files: PartFiles)
-    -> (PartFiles, u64) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
+    -> (PartFiles, u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Conflict } {
     errdefer abort_part(move files)
     let digest = fill_part(input, mut job, files)?
     (files, digest)
@@ -113,7 +114,8 @@ pub linear struct SealedPart {
 }
 
 fn seal_part(input: std.os.Fd, mut job: PipelineRun)
-    -> SealedPart needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
+    -> SealedPart needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, Conflict } {
     let directory = job.projection.pipeline.plan.directory.clone()
     let extension = job.projection.pipeline.plan.output.clone()
     let index = job.progress.parts

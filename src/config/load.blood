@@ -25,7 +25,8 @@ fn read_document(path: str)
     if is_yaml { yaml_plan(content)? } else { content }
 }
 
-fn parse_plan(raw: str) -> Pipeline fails { InvalidPlan } {
+fn parse_plan(raw: str) -> RunSpec fails { InvalidPlan } {
+    if has_member(raw, "partitions")? { fail InvalidPlan {} }
     try {
         build_plan(raw)?
     } catch {
@@ -33,28 +34,40 @@ fn parse_plan(raw: str) -> Pipeline fails { InvalidPlan } {
     }
 }
 
-fn build_plan(raw: str) -> Pipeline fails { std.json.Bad, InvalidPlan } {
+fn build_plan(raw: str) -> RunSpec fails { std.json.Bad, InvalidPlan } {
     let document = std.json.Doc.parse(raw)?
     if document.root().get("plan") is .Some(nested) {
         return parse_typed_plan(raw, document.root(), nested)?
     }
 
     let plan = std.json.decode<Plan>(raw)?
+    if plan.input == "" { fail InvalidPlan {} }
     check_fields(document.root(), plan, 1)?
-    Pipeline { plan: plan, header: false, rules: [] }
+    let pipeline = Pipeline { plan: plan, header: false, rules: [] }
+    RunSpec { pipeline: pipeline, blank_nulls: [], source_columns: [] }
 }
 
 fn parse_typed_plan(raw: str, root: std.json.DocNode, nested: std.json.DocNode)
-    -> Pipeline fails { InvalidPlan, std.json.Bad } {
-    if root.len() != 3 { fail InvalidPlan {} }
+    -> RunSpec fails { InvalidPlan, std.json.Bad } {
+    let source_columns = parse_source_columns(root)?
+    let is_collection = root.get("partitions") is .Some(_)
+    if root.len() != count_members(source_columns, is_collection) { fail InvalidPlan {} }
 
     let pipeline = std.json.decode<Pipeline>(raw)?
+    if (pipeline.plan.input == "") != is_collection { fail InvalidPlan {} }
     check_fields(nested, pipeline.plan, 2)?
     validate_rules(pipeline)?
     if root.get("rules") is .Some(rules) {
         check_rule_keys(rules, pipeline.rules.len())?
     }
-    pipeline
+    validate_selection(pipeline, source_columns)?
+    RunSpec { pipeline: pipeline, blank_nulls: [], source_columns: source_columns }
+}
+
+fn count_members(source_columns: Vec<str>, is_collection: bool) -> u64 {
+    let selection_members: u64 = if source_columns.len() == 0 { 0 } else { 1 }
+    let partition_members: u64 = if is_collection { 1 } else { 0 }
+    3 + selection_members + partition_members
 }
 
 fn check_rule_keys(rules: std.json.DocNode, count: u64) fails { InvalidPlan } {
@@ -74,7 +87,7 @@ fn check_rule_shape(rule: std.json.DocNode) fails { InvalidPlan } {
 fn check_fields(root: std.json.DocNode, plan: Plan, version: u64) fails { InvalidPlan } {
     if root.len() != 6 || plan.version != version { fail InvalidPlan {} }
     if !valid_format(plan.format) || !valid_output(plan.output) { fail InvalidPlan {} }
-    if plan.input == "" || plan.directory == "" { fail InvalidPlan {} }
+    if plan.directory == "" { fail InvalidPlan {} }
     if plan.columns.len() == 0 || plan.columns.len() > MAX_COLUMNS { fail InvalidPlan {} }
 
     if root.get("columns") is .Some(columns) {

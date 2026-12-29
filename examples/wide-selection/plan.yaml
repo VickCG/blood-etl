@@ -1,0 +1,18 @@
+source_columns: [order_id, customer, email, country, status, currency, total, note]
+plan:
+  version: 2
+  input: orders.csv
+  directory: out
+  format: csv
+  output: jsonl
+  columns:
+    - {field: order_id, alias: order, trim: true, required: true}
+    - {field: country, alias: country, trim: true, required: true}
+    - {field: total, alias: total, trim: true, required: true}
+    - {field: status, alias: status, trim: true, required: true}
+header: true
+rules:
+  - {kind: string, casing: keep, fallback: null, equals: null}
+  - {kind: string, casing: upper, fallback: null, equals: null}
+  - {kind: decimal, casing: keep, fallback: null, equals: null}
+  - {kind: string, casing: keep, fallback: null, equals: paid}
