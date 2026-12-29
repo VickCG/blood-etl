@@ -85,7 +85,7 @@ The virtual disk read at 1.1 to 1.3 GB/s and wrote durably at about 490 MB/s, so
 
 ## Benchmark on GitHub runners
 
-[The benchmark workflow](../.github/workflows/benchmark.yml) builds the checked out branch and a baseline branch, `dev` by default, and runs the workload suite with both on Ubuntu 22.04, 24.04 and 26.04. Push a branch named `bench/...` to start it, or use Run workflow on the Actions page once the file is on `main`. Each job puts its tables in the run summary and uploads them with a description of the machine. The `jsonl.zst` workload runs on the candidate only.
+[The benchmark workflow](../.github/workflows/benchmark.yml) builds the checked out branch and a baseline branch, `dev` by default, and runs the workload suite with both on Ubuntu 24.04 and 26.04. Ubuntu 22.04 is left out because its runner lacks the Clang 16 that Blood needs. Push a branch named `bench/...` to start it, or use Run workflow on the Actions page once the file is on `main`. Each job puts its tables in the run summary and in annotations, and uploads them with a description of the machine. The `jsonl.zst` workload runs on the candidate only.
 
 Hosted runners are shared, so compare the two builds within one job. Do not compare MB/s between runners or with the tables above.
 
