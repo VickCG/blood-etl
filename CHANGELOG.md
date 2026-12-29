@@ -1,8 +1,14 @@
 # Changelog
 
-Notable changes to this project. There is no release yet.
+Notable changes to this project.
 
 ## Unreleased
+
+Nothing yet.
+
+## 0.1.0-alpha.1 - 2026-12-29
+
+First public alpha, released as a Linux x86-64-v3 executable.
 
 ### Added
 
@@ -12,6 +18,7 @@ Notable changes to this project. There is no release yet.
 - `pg-load-columns` and `sqlite-load-columns` load JSONL into the columns of an existing table and refuse values the column would change.
 - Version 3 plans run from a CSV or JSONL file into a PostgreSQL or SQLite table with one `run` command and resume after an interruption.
 - A `decimal` cast keeps every digit, for money columns. Version 3 plans accept it for PostgreSQL targets.
+- A release archive with the executable, a runnable example, license notices and SHA-256 checksums, built and qualified by a release workflow.
 
 ### Changed
 

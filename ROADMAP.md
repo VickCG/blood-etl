@@ -1,5 +1,7 @@
 # First 90 days
 
+Released on 2026-12-29: `v0.1.0-alpha.1`, a Linux x86-64-v3 executable. It covers next additions 1 to 3 below. Planned for the next alpha: multi-table streams, zstd output and faster record scanning, after they pass the same release qualification.
+
 These milestones are targets. Correctness and reproducible builds take priority over adding connectors.
 
 | Days | Deliverable | Evidence |
