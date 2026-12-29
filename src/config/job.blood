@@ -16,10 +16,16 @@ struct ColumnSet {
     pub blank_nulls: Vec<bool>
 }
 
-fn is_job(raw: str) -> bool fails { InvalidPlan } {
+struct JobSpec {
+    pub source: SourceSpec
+    pub target: Target
+    pub set: ColumnSet
+}
+
+fn has_member(raw: str, key: str) -> bool fails { InvalidPlan } {
     try {
         let document = std.json.Doc.parse(raw)?
-        document.root().get("source") is .Some(_)
+        document.root().get(key) is .Some(_)
     } catch {
         std.json.Bad => { fail InvalidPlan {} }
     }
@@ -37,22 +43,41 @@ fn build_job(raw: str) -> Job fails { std.json.Bad, InvalidPlan } {
     let document = std.json.Doc.parse(raw)?
     let root = document.root()
     check_keys(root, ["version", "source", "target", "state", "columns"])?
-    if require_member(root, "version")?.as_u64() != .Some(JOB_VERSION) { fail InvalidPlan {} }
+    require_job_version(root)?
+    let state = require_state(root)?
+    let target = require_member(root, "target")?
+    check_keys(target, ["type", "path", "table"])?
 
+    let spec = JobSpec {
+        source: parse_source(require_member(root, "source")?)?,
+        target: read_target(target, require_text(target, "table")?)?,
+        set: parse_columns(require_member(root, "columns")?)?
+    }
+    compile_job(spec, state)?
+}
+
+fn require_job_version(root: std.json.DocNode) fails { InvalidPlan } {
+    if require_member(root, "version")?.as_u64() != .Some(JOB_VERSION) { fail InvalidPlan {} }
+}
+
+fn require_state(root: std.json.DocNode) -> str fails { InvalidPlan } {
     let state = require_text(root, "state")?
     if !is_safe_path(state) { fail InvalidPlan {} }
-    let source = parse_source(require_member(root, "source")?)?
-    let target = parse_target(require_member(root, "target")?)?
-    let set = parse_columns(require_member(root, "columns")?)?
+    state
+}
 
+fn compile_job(spec: JobSpec, state: str) -> Job fails { InvalidPlan } {
     let plan = Plan {
-        version: COMPILED_PLAN_VERSION, input: source.path.clone(), directory: "$state/staged",
-        format: source.format.clone(), output: "jsonl", columns: set.columns.clone()
+        version: COMPILED_PLAN_VERSION, input: spec.source.path.clone(), directory: "$state/staged",
+        format: spec.source.format.clone(), output: "jsonl", columns: spec.set.columns.clone()
     }
-    let pipeline = Pipeline { plan: plan, header: source.header, rules: set.rules.clone() }
+    let pipeline = Pipeline { plan: plan, header: spec.source.header, rules: spec.set.rules.clone() }
     validate_rules(pipeline)?
-    check_target_types(target, pipeline.rules)?
-    Job { pipeline: pipeline, target: target, state: state, blank_nulls: set.blank_nulls.clone() }
+    check_target_types(spec.target, pipeline.rules)?
+    Job {
+        pipeline: pipeline, target: spec.target.clone(), state: state.clone(),
+        blank_nulls: spec.set.blank_nulls.clone()
+    }
 }
 
 fn check_target_types(target: Target, rules: Vec<Rule>) fails { InvalidPlan } {
@@ -69,19 +94,17 @@ fn parse_source(node: std.json.DocNode) -> SourceSpec fails { InvalidPlan } {
     SourceSpec { format: format, path: require_text(node, "path")?, header: read_flag(node, "header")? }
 }
 
-fn parse_target(node: std.json.DocNode) -> Target fails { InvalidPlan } {
-    check_keys(node, ["type", "path", "table"])?
+fn read_target(node: std.json.DocNode, table: str) -> Target fails { InvalidPlan } {
     let kind = require_text(node, "type")?
-    let table = require_text(node, "table")?
-    if !is_identifier(table) { fail InvalidPlan {} }
+    if table != "" && !is_identifier(table) { fail InvalidPlan {} }
 
     if kind == "postgres" && node.get("path") is .None {
-        return Target { kind: kind, path: "", table: table }
+        return Target { kind: kind, path: "", table: table.clone() }
     }
     if kind != "sqlite" { fail InvalidPlan {} }
     let path = require_text(node, "path")?
     if !is_safe_path(path) { fail InvalidPlan {} }
-    Target { kind: kind, path: path, table: table }
+    Target { kind: kind, path: path, table: table.clone() }
 }
 
 fn parse_columns(node: std.json.DocNode) -> ColumnSet fails { InvalidPlan } {

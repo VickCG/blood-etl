@@ -1,0 +1,148 @@
+namespace etl
+
+const FLUSH_BYTES: u64 = 262_144
+const PART_FILE_MODE: u32 = 438
+
+pub linear struct PartFiles {
+    pub accepted: std.sys.AtomicFile
+    pub rejected: std.sys.AtomicFile
+}
+
+fn open_part(accepted_path: str, rejected_path: str)
+    -> PartFiles needs { std.sys.Fs } fails { std.sys.IoError } {
+    let accepted = std.sys.AtomicFile.create(accepted_path, PART_FILE_MODE)?
+    errdefer std.sys.AtomicFile.abort(move accepted)
+    let rejected = std.sys.AtomicFile.create(rejected_path, PART_FILE_MODE)?
+    PartFiles { accepted: accepted, rejected: rejected }
+}
+
+fn abort_part(move files: PartFiles) needs { std.sys.Fs } {
+    let PartFiles { accepted, rejected } = files
+    std.sys.AtomicFile.abort(move accepted)
+    std.sys.AtomicFile.abort(move rejected)
+}
+
+fn publish_accepted(move accepted: std.sys.AtomicFile, move rejected: std.sys.AtomicFile)
+    -> std.sys.AtomicFile needs { std.sys.Fs } fails { std.sys.IoError } {
+    errdefer std.sys.AtomicFile.abort(move rejected)
+    std.sys.AtomicFile.commit_durable(move accepted, .Stable)?
+    rejected
+}
+
+fn publish_part(move files: PartFiles) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let PartFiles { accepted, rejected } = files
+    let remaining = publish_accepted(move accepted, move rejected)?
+    std.sys.AtomicFile.commit_durable(move remaining, .Stable)?
+}
+
+fn drain_buffer(file: std.sys.AtomicFile, mut buffer: std.bytes.Bytes)
+    -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let count = buffer.len()
+    std.sys.AtomicFile.write_all(file, buffer.view_of())?
+    buffer.clear()
+    count
+}
+
+fn flush_accepted(file: std.sys.AtomicFile, mut batch: Batch, mut digest: std.hash.Xxh64)
+    -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let plain_bytes = batch.accepted.len()
+    pack_chunk(mut batch.packer, mut batch.accepted)
+    std.hash.Xxh64.update(mut digest, batch.accepted.view_of())
+    drain_buffer(file, mut batch.accepted)?
+    plain_bytes
+}
+
+fn finish_accepted(file: std.sys.AtomicFile, mut batch: Batch, mut digest: std.hash.Xxh64)
+    needs { std.sys.Fs } fails { std.sys.IoError, Conflict } {
+    finish_frame(mut batch.packer, mut batch.accepted)?
+    std.hash.Xxh64.update(mut digest, batch.accepted.view_of())
+    let _ = drain_buffer(file, mut batch.accepted)?
+}
+
+fn transform_next(input: std.os.Fd, mut job: PipelineRun, mut batch: Batch)
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
+    let .Some(span) = next_marked_span(input, mut job.cursor, mut batch.marks)? else {
+        fail Conflict {}
+    }
+    let record = job.cursor.buffer.view_range(span.from, span.to)
+    let is_known_ascii = batch.marks.is_usable && batch.marks.is_ascii
+    if !is_known_ascii && !std.bytes.is_valid_utf8(record) {
+        fail std.Malformed { at: job.cursor.offset }
+    }
+    append_record(mut batch, mut job.progress, record)
+}
+
+fn fill_part(input: std.os.Fd, mut job: PipelineRun, files: PartFiles)
+    -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
+    let batch = new_batch(job.projection)
+    let digest = std.hash.Xxh64.new(job.progress.checksum)
+    let start = job.cursor.offset
+    let written: u64 = 0
+
+    while job.cursor.offset < job.input_bytes {
+        if job.cursor.offset - start >= MAX_PART_INPUT_BYTES { break }
+        if written + batch.accepted.len() + batch.rejected.len() >= TARGET_PART_BYTES { break }
+
+        transform_next(input, mut job, mut batch)?
+
+        if batch.accepted.len() >= FLUSH_BYTES {
+            written += flush_accepted(files.accepted, mut batch, mut digest)?
+        }
+        if batch.rejected.len() >= FLUSH_BYTES {
+            written += drain_buffer(files.rejected, mut batch.rejected)?
+        }
+    }
+
+    if job.cursor.offset <= start || job.cursor.offset > job.input_bytes { fail Conflict {} }
+    finish_accepted(files.accepted, mut batch, mut digest)?
+    drain_buffer(files.rejected, mut batch.rejected)?
+    std.hash.Xxh64.finish(digest)
+}
+
+fn fill_or_abort(input: std.os.Fd, mut job: PipelineRun, move files: PartFiles)
+    -> (PartFiles, u64) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
+    errdefer abort_part(move files)
+    let digest = fill_part(input, mut job, files)?
+    (files, digest)
+}
+
+pub linear struct SealedPart {
+    pub files: PartFiles
+    pub progress: Progress
+    pub manifest_path: str
+}
+
+fn seal_part(input: std.os.Fd, mut job: PipelineRun)
+    -> SealedPart needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
+    let directory = job.projection.pipeline.plan.directory.clone()
+    let extension = job.projection.pipeline.plan.output.clone()
+    let index = job.progress.parts
+
+    let files = open_part("$directory/part-$index.$extension", "$directory/reject-$index.jsonl")?
+    let (filled, digest) = fill_or_abort(input, mut job, move files)?
+    errdefer abort_part(move filled)
+
+    let rejected_path = std.path.OsPath.to_str(std.sys.AtomicFile.temp_path(filled.rejected))?
+    job.progress.checksum = hash_file(rejected_path, digest)?
+    job.progress.offset = job.cursor.offset
+    job.progress.parts += 1
+    job.progress.seal = state_seal(job.progress)
+    SealedPart {
+        files: filled, progress: job.progress.clone(), manifest_path: "$directory/manifest.json"
+    }
+}
+
+fn publish_sealed(move sealed: SealedPart) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let SealedPart { files, progress, manifest_path } = sealed
+    publish_part(move files)?
+    checkpoint(manifest_path, progress)?
+}
+
+test "hashing in pieces matches hashing at once" {
+    let whole = std.bytes.Bytes.new()
+    whole.push_str("first piece, second piece and a tail longer than thirty-two bytes")
+    let pieces = std.hash.Xxh64.new(7)
+    std.hash.Xxh64.update(mut pieces, whole.view_range(0, 13))
+    std.hash.Xxh64.update(mut pieces, whole.view_range(13, whole.len()))
+    assert std.hash.Xxh64.finish(pieces) == std.hash.xxh64(whole.view_of(), 7)
+}

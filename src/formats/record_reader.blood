@@ -10,59 +10,121 @@ pub struct Cursor {
 }
 
 @derive(Copy)
-pub struct CsvBoundary {
-    pub is_quoted: bool
-    pub is_field_start: bool
-    pub is_closing: bool
+pub struct ByteSpan {
+    pub from: u64
+    pub to: u64
 }
 
-fn advance_boundary(mut boundary: CsvBoundary, byte: u8) {
-    if byte != QUOTE {
-        boundary.is_closing = false
-    } else if boundary.is_quoted {
-        boundary.is_quoted = false
-        boundary.is_closing = true
-    } else if boundary.is_field_start || boundary.is_closing {
-        boundary.is_quoted = true
-        boundary.is_closing = false
+@derive(Copy)
+pub enum Boundary {
+    At(u64)
+    Partial
+    InQuotes
+}
+
+fn new_cursor(offset: u64) -> Cursor {
+    Cursor { offset: offset, position: 0, buffer: std.bytes.Bytes.with_capacity(READ_CHUNK_BYTES) }
+}
+
+fn skip_quoted(data: [u8], from: u64) -> Option<u64> {
+    let at = from
+    while at <= data.len {
+        let quote = std.bytes.find_byte(data, at, data.len, QUOTE)
+        if quote == data.len { return .None }
+        if quote + 1 == data.len || data[quote + 1] != QUOTE { return .Some(quote + 1) }
+        at = quote + 2
     }
-    boundary.is_field_start = !boundary.is_quoted && byte == COMMA
+    .None
 }
 
-fn has_input(input: std.os.Fd, mut cursor: Cursor)
+fn pass_quote(data: [u8], start: u64, quote: u64) -> Option<u64> {
+    if quote != start && data[quote - 1] != COMMA { return .Some(quote + 1) }
+    skip_quoted(data, quote + 1)
+}
+
+fn scan_csv(data: [u8], start: u64) -> Boundary {
+    let at = start
+    while at < data.len {
+        let hit = std.bytes.find_byte2(data, at, data.len, NEWLINE, QUOTE)
+        if hit == data.len { return .Partial }
+        if data[hit] == NEWLINE { return .At(hit) }
+        if pass_quote(data, start, hit) is .Some(next) { at = next } else { return .InQuotes }
+    }
+    .Partial
+}
+
+fn scan_record(data: [u8], start: u64, is_csv: bool) -> Boundary {
+    if is_csv { return scan_csv(data, start) }
+    let newline = std.bytes.find_byte(data, start, data.len, NEWLINE)
+    if newline == data.len { return .Partial }
+    .At(newline)
+}
+
+fn refill(input: std.os.Fd, mut cursor: Cursor)
     -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    if cursor.position < cursor.buffer.len() { return true }
-
-    cursor.buffer.clear()
+    cursor.buffer.consume(cursor.position)
     cursor.position = 0
-    std.sys.Fs.read_at(input, cursor.offset, READ_CHUNK_BYTES, mut cursor.buffer)? > 0
+
+    let unread = cursor.buffer.len()
+    let wanted = if unread < READ_CHUNK_BYTES { READ_CHUNK_BYTES - unread } else { READ_CHUNK_BYTES }
+    std.sys.Fs.read_at(input, cursor.offset + unread, wanted, mut cursor.buffer)? > 0
 }
 
-fn decode_line(line: std.bytes.Bytes) -> str fails { std.Malformed } {
-    if line.len() > 0 && line.byte(line.len() - 1) == CARRIAGE_RETURN {
-        return line.to_str_range(0, line.len() - 1)?
+fn take_line(mut cursor: Cursor, newline: u64) -> ByteSpan fails { Conflict } {
+    let start = cursor.position
+    if newline - start > MAX_RECORD_BYTES { fail Conflict {} }
+
+    cursor.offset += newline + 1 - start
+    cursor.position = newline + 1
+    if newline > start && cursor.buffer.byte(newline - 1) == CARRIAGE_RETURN {
+        return ByteSpan { from: start, to: newline - 1 }
     }
-    line.to_str()?
+    ByteSpan { from: start, to: newline }
+}
+
+fn take_tail(mut cursor: Cursor, boundary: Boundary) -> Option<ByteSpan> fails { Conflict } {
+    if boundary is .InQuotes { fail Conflict {} }
+    let start = cursor.position
+    let end = cursor.buffer.len()
+    if start == end { return .None }
+
+    cursor.offset += end - start
+    cursor.position = end
+    .Some(ByteSpan { from: start, to: end })
+}
+
+fn next_span(input: std.os.Fd, mut cursor: Cursor, is_csv: bool)
+    -> Option<ByteSpan> needs { std.sys.Fs } fails { std.sys.IoError, Conflict } {
+    while true {
+        let boundary = scan_record(cursor.buffer.view_of(), cursor.position, is_csv)
+        if boundary is .At(newline) { return .Some(take_line(mut cursor, newline)?) }
+        if cursor.buffer.len() - cursor.position > MAX_RECORD_BYTES { fail Conflict {} }
+        if !refill(input, mut cursor)? { return take_tail(mut cursor, boundary)? }
+    }
+    .None
+}
+
+fn next_marked_span(input: std.os.Fd, mut cursor: Cursor, mut marks: RecordMarks)
+    -> Option<ByteSpan> needs { std.sys.Fs } fails { std.sys.IoError, Conflict } {
+    if mark_record(cursor.buffer.view_of(), cursor.position, mut marks) is .Some(newline) {
+        return .Some(take_line(mut cursor, newline)?)
+    }
+    next_span(input, mut cursor, marks.delimiter == COMMA)?
 }
 
 fn next_record(input: std.os.Fd, mut cursor: Cursor, format: str)
     -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict } {
-    let line = std.bytes.Bytes.new()
-    let boundary = CsvBoundary { is_quoted: false, is_field_start: true, is_closing: false }
-    let is_csv = format == "csv"
-
-    while has_input(input, mut cursor)? {
-        let byte = cursor.buffer.byte(cursor.position)
-        cursor.position += 1
-        cursor.offset += 1
-
-        if is_csv { advance_boundary(mut boundary, byte) }
-        if !boundary.is_quoted && byte == NEWLINE { return .Some(decode_line(line)?) }
-        if line.len() >= MAX_RECORD_BYTES { fail Conflict {} }
-        line.push_byte(byte)
+    if next_span(input, mut cursor, format == "csv")? is .Some(span) {
+        return .Some(std.bytes.to_str(cursor.buffer.view_range(span.from, span.to))?)
     }
+    .None
+}
 
-    if boundary.is_quoted { fail Conflict {} }
-    if line.len() == 0 { return .None }
-    .Some(line.to_str()?)
+test "quoted newlines stay inside a CSV record" {
+    let data = std.bytes.Bytes.new()
+    data.push_str("a,\"b\n\"\"c\",d\"e\nnext")
+    assert scan_record(data.view_of(), 0, true) is .At(13)
+    assert scan_record(data.view_of(), 0, false) is .At(4)
+    assert scan_record(data.view_range(0, 5), 0, true) is .InQuotes
+    assert scan_record(data.view_of(), 14, true) is .Partial
 }

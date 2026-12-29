@@ -11,34 +11,116 @@ pub struct JobSummary {
     pub complete: bool
 }
 
+@derive(std.Json)
+pub struct StreamSummary {
+    pub table: str
+    pub rows: u64
+    pub rejected: u64
+    pub filtered: u64
+    pub loaded: u64
+}
+
+@derive(std.Json)
+pub struct StreamsSummary {
+    pub streams: Vec<StreamSummary>
+    pub complete: bool
+}
+
+pub enum Attempt {
+    Done(JobSummary)
+    Failed(u8)
+}
+
 fn run_job_command(command: str, job: Job) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
-    try {
-        if command == "validate" {
-            print_result(r#"{"valid":true}"#)?
-            return 0
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks } {
+    if command == "validate" { return emit_result(r#"{"valid":true}"#, 0) }
+    match attempt_job(job) {
+        .Done(summary) => {
+            let code: u8 = if summary.rejected > 0 { EXIT_REJECTS } else { 0 }
+            emit_result(std.json.encode(summary), code)
         }
-        let summary = execute_job(job)?
-        print_result(std.json.encode(summary))?
-        if summary.rejected > 0 { EXIT_REJECTS } else { 0 }
+        .Failed(code) => code
+    }
+}
+
+fn run_streams_command(command: str, jobs: Vec<Job>) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks } {
+    if command == "validate" { return emit_result(r#"{"valid":true}"#, 0) }
+    if !has_stream_root(jobs[0]) { return EXIT_FAILURE }
+    let summaries: Vec<StreamSummary> = []
+
+    for index in 0..jobs.len() {
+        let table = jobs[index].target.table.clone()
+        match attempt_job(jobs[index]) {
+            .Done(summary) => { summaries.push(summarize_stream(table, summary)) }
+            .Failed(code) => {
+                std.sys.Stdio.eprintln("E_STREAM: stopped at table $table")
+                return code
+            }
+        }
+    }
+
+    let code: u8 = if has_rejects(summaries) { EXIT_REJECTS } else { 0 }
+    emit_result(std.json.encode(StreamsSummary { streams: summaries, complete: true }), code)
+}
+
+fn has_stream_root(first: Job) -> bool needs { std.sys.Stdio, std.sys.Fs } {
+    try {
+        ensure_directory(parent_of(first.state))?
+        true
+    } catch {
+        std.sys.IoError => {
+            std.sys.Stdio.eprintln("E_PIPELINE: cannot create the state directory")
+            false
+        }
+    }
+}
+
+fn summarize_stream(table: str, summary: JobSummary) -> StreamSummary {
+    StreamSummary {
+        table: table.clone(), rows: summary.rows, rejected: summary.rejected,
+        filtered: summary.filtered, loaded: summary.loaded
+    }
+}
+
+fn has_rejects(summaries: Vec<StreamSummary>) -> bool {
+    for index in 0..summaries.len() {
+        if summaries[index].rejected > 0 { return true }
+    }
+    false
+}
+
+fn emit_result(result: str, code: u8) -> u8 needs { std.sys.Stdio } {
+    try {
+        print_result(result)?
+        code
+    } catch {
+        std.sys.IoError => EXIT_FAILURE
+    }
+}
+
+fn attempt_job(job: Job) -> Attempt
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks } {
+    try {
+        .Done(execute_job(job)?)
     } catch {
         InvalidConnector => {
             std.sys.Stdio.eprintln("E_CONNECTOR_CONFIG: check paths, table and source settings")
-            EXIT_USAGE
+            .Failed(EXIT_USAGE)
         }
         ConnectorFailure => {
             std.sys.Stdio.eprintln("E_CONNECTOR: check client, permissions, schema and state")
-            EXIT_FAILURE
+            .Failed(EXIT_FAILURE)
         }
         _ => {
             std.sys.Stdio.eprintln("E_PIPELINE: check config, source, lock and checkpoint")
-            EXIT_FAILURE
+            .Failed(EXIT_FAILURE)
         }
     }
 }
 
 fn execute_job(job: Job) -> JobSummary
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks }
     fails { Conflict, std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
     ensure_directory(job.state)?
     let lock = std.sys.Fs.open(job.state, .Read)?
@@ -55,6 +137,11 @@ fn execute_job(job: Job) -> JobSummary
         rows: progress.rows, rejected: progress.rejected, filtered: progress.filtered,
         loaded: state.rows, complete: true
     }
+}
+
+fn parent_of(path: str) -> str {
+    if std.path.parent_view(path) is .Some(parent) && parent != "" { return parent.to_owned() }
+    "."
 }
 
 fn ensure_directory(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {

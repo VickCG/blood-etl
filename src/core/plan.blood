@@ -32,3 +32,7 @@ pub struct Pipeline {
     pub header: bool
     pub rules: Vec<Rule>
 }
+
+fn writes_jsonl(output: str) -> bool { output == "jsonl" || output == "jsonl.zst" }
+
+fn writes_zstd(output: str) -> bool { output == "csv.zst" || output == "jsonl.zst" }

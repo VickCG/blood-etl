@@ -10,7 +10,7 @@ blood-etl is a command line tool that moves and cleans data on one Linux machine
 
 | Area | Support |
 | --- | --- |
-| [Pipelines](docs/pipelines.md) | CSV and JSONL input and output, column selection, trimming, required fields, reject files |
+| [Pipelines](docs/pipelines.md) | CSV and JSONL input and output, column selection, trimming, required fields, reject files, zstd-compressed output |
 | [Typed pipelines](docs/typed-pipelines.md) | String, integer, float and boolean casts, casing, defaults, equality filters, JSON or YAML plans |
 | [Recovery](docs/recovery.md) | Checkpoints, resume by byte offset, checksums of committed output |
 | [Connectors](docs/connectors.md) | SQLite built in, PostgreSQL through `psql`, Parquet through DuckDB, incremental export by id |

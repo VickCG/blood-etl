@@ -1,5 +1,41 @@
 namespace etl
 
+const MAX_PLAIN_INTEGER_DIGITS: u64 = 18
+const MINUS: u8 = 45
+const DIGIT_ZERO: u8 = 48
+const DIGIT_NINE: u8 = 57
+
+pub struct CastSink {
+    pub row: std.bytes.Bytes
+    pub number: std.json.Doc
+    pub is_plain: bool
+}
+
+@derive(Copy)
+pub enum Cast {
+    Text
+    Upper
+    Lower
+    Boolean
+    Decimal
+    Integer
+    Float
+}
+
+fn cast_of(rule: Rule) -> Cast {
+    if rule.kind == "integer" { return .Integer }
+    if rule.kind == "float" { return .Float }
+    if rule.kind == "boolean" { return .Boolean }
+    if rule.kind == "decimal" { return .Decimal }
+    if rule.casing == "upper" { return .Upper }
+    if rule.casing == "lower" { return .Lower }
+    .Text
+}
+
+fn new_cast_sink() -> CastSink {
+    CastSink { row: std.bytes.Bytes.new(), number: std.json.Doc.new(), is_plain: false }
+}
+
 fn cast_number(number: std.json.DocNode, kind: str) -> Option<str> {
     if !number.is_number() { return .None }
     if kind == "integer" && number.as_i64() is .Some(integer) {
@@ -12,25 +48,80 @@ fn cast_number(number: std.json.DocNode, kind: str) -> Option<str> {
     .None
 }
 
-fn cast_value(raw: str, rule: Rule) -> Option<str> {
-    if rule.kind == "string" {
-        if rule.casing == "upper" { return .Some(std.json.encode(std.text.upper(raw))) }
-        if rule.casing == "lower" { return .Some(std.json.encode(std.text.lower(raw))) }
-        return .Some(std.json.encode(raw))
+fn is_digit_run(digits: [u8]) -> bool {
+    for index in 0..digits.len {
+        if digits[index] < DIGIT_ZERO || digits[index] > DIGIT_NINE { return false }
     }
-    if rule.kind == "boolean" {
-        if raw == "true" || raw == "false" { return .Some(raw.clone()) }
-        return .None
+    digits.len > 0 && digits.len <= MAX_PLAIN_INTEGER_DIGITS
+}
+
+fn is_plain_integer(value: [u8]) -> bool {
+    if value.len == 0 { return false }
+    if value[0] == MINUS {
+        return is_digit_run(value[1..value.len]) && value[1] != DIGIT_ZERO
     }
-    if rule.kind == "decimal" {
-        if !is_exact_decimal(raw) { return .None }
-        return .Some(raw.clone())
+    is_digit_run(value) && (value[0] != DIGIT_ZERO || value.len == 1)
+}
+
+fn push_number(value: [u8], kind: str, mut sink: CastSink) -> bool {
+    if trim_blank(value).len != value.len { return false }
+    if kind == "integer" && is_plain_integer(value) {
+        sink.row.push_bytes(value)
+        return true
     }
-    if std.text.trim(raw) != raw { return .None }
     try {
-        let document = std.json.Doc.parse(raw)?
-        cast_number(document.root(), rule.kind)
-    } catch { std.json.Bad => .None }
+        std.json.Doc.parse_bytes_into(mut sink.number, value)?
+        let .Some(encoded) = cast_number(sink.number.root(), kind) else { return false }
+        sink.row.push_str(encoded)
+        true
+    } catch { std.json.Bad => false }
+}
+
+fn push_text(value: [u8], mut sink: CastSink) {
+    if !sink.is_plain {
+        std.json.push_str_bytes(mut sink.row, value)
+        return
+    }
+    sink.row.push_byte(QUOTE)
+    sink.row.push_bytes(value)
+    sink.row.push_byte(QUOTE)
+}
+
+fn push_boolean(value: [u8], mut sink: CastSink) -> bool {
+    if !std.slice.eq(value, "true") && !std.slice.eq(value, "false") { return false }
+    sink.row.push_bytes(value)
+    true
+}
+
+fn push_decimal(value: [u8], mut sink: CastSink) -> bool {
+    if !is_exact_decimal(value) { return false }
+    sink.row.push_bytes(value)
+    true
+}
+
+fn push_cased(value: [u8], cast: Cast, mut sink: CastSink) {
+    let text = std.text.from_utf8_lossy(value)
+    let cased = if cast is .Upper { std.text.upper(text) } else { std.text.lower(text) }
+    std.json.push_str(mut sink.row, cased)
+}
+
+fn push_cast(value: [u8], cast: Cast, mut sink: CastSink) -> bool {
+    match cast {
+        .Text => { push_text(value, mut sink) }
+        .Upper => { push_cased(value, cast, mut sink) }
+        .Lower => { push_cased(value, cast, mut sink) }
+        .Boolean => { return push_boolean(value, mut sink) }
+        .Decimal => { return push_decimal(value, mut sink) }
+        .Integer => { return push_number(value, "integer", mut sink) }
+        .Float => { return push_number(value, "float", mut sink) }
+    }
+    true
+}
+
+fn cast_value(raw: str, rule: Rule) -> Option<str> {
+    let sink = new_cast_sink()
+    if !push_cast(raw, cast_of(rule), mut sink) { return .None }
+    .Some(std.text.from_utf8_lossy(sink.row.view_of()))
 }
 
 test "integer casts reject invalid input without rounding" {
@@ -38,6 +129,21 @@ test "integer casts reject invalid input without rounding" {
     assert cast_value("9007199254740993", rule) == .Some("9007199254740993")
     assert cast_value("9223372036854775808", rule) is .None
     assert cast_value("1.5", rule) is .None
+}
+
+test "plain integers match the JSON number parser" {
+    let samples: Vec<str> = [
+        "0", "-0", "7", "-7", "007", "-", "", "1e2", "+1", " 1", "123456789012345678",
+        "-123456789012345678", "9223372036854775807", "-9223372036854775808"
+    ]
+    for index in 0..samples.len() {
+        let sample = samples[index]
+        let parsed: Option<str> = try {
+            let document = std.json.Doc.parse(sample)?
+            cast_number(document.root(), "integer")
+        } catch { std.json.Bad => .None }
+        assert !is_plain_integer(sample) || parsed == .Some(sample.clone())
+    }
 }
 
 test "boolean casts do not accept numeric truthiness" {

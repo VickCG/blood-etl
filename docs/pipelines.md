@@ -41,11 +41,15 @@ Expected row: `{"label":"Hà Nội","key":"001"}`. No Python runtime is required
 - Each logical record is limited to 1 MiB. Invalid UTF-8, oversized rows and unclosed quoted fields stop execution. Recoverable bad records produce one-based logical record numbers in reject-N.jsonl. Exit codes are 0 for success, 1 for run errors, 2 for invalid plans or usage and 3 for completion with rejects.
 - Read only complete exports in numeric order from part-0 through parts minus one using the configured extension. Ignore unreferenced files. Rows include rejects. An empty input produces no parts.
 
+## Compressed output
+
+Set `output` to `jsonl.zst` or `csv.zst` to write each part as one zstd frame, named `part-N.jsonl.zst` or `part-N.csv.zst`. Read them with `zstd -dc`, or concatenate them in numeric order first: the frames decompress to the same bytes as the plain parts. Parts close at the same rows as plain output. Reject files stay plain. The checkpoint checksum covers the compressed bytes, so do not recompress a part while a job can still resume. Compression costs CPU time and memory. Plans written for database targets always stage plain JSONL.
+
 ## Checkpoint contract
 
 The configured runner has a separate version 2 manifest. Keep existing version 1 exports on the [legacy CLI](legacy-runner.md). Use a new directory when changing modes or plans. Neither mode migrates state in place.
 
-The new runner locks the output directory and reads 64 KiB chunks by absolute byte position. It publishes both output and rejects before recording the next logical record boundary. Any bytes read ahead remain outside the cursor. An incomplete part can be rewritten. Restart checks plan identity, file metadata, state integrity and the rolling checksum of prior output before reading source bytes from the saved offset. Verification still costs a scan of committed output. Checksums detect accidental changes only. Do not modify source files or checkpoints during execution.
+The new runner locks the output directory and reads 256 KiB chunks by absolute byte position. It writes each part to temporary files 256 KiB at a time, and publishes output and rejects together after about 16 MiB of output or 128 MiB of input, before recording the next logical record boundary. Any bytes read ahead remain outside the cursor. A finished part is synced to disk on a second thread while the next one is filled, and is published after the next one is ready. An interrupted run repeats the unpublished parts, at most two. A killed run can leave temporary files of up to two parts, which are never removed. Restart checks plan identity, file metadata, state integrity and the rolling checksum of prior output before reading source bytes from the saved offset. Verification still costs a scan of committed output. Checksums detect accidental changes only. Do not modify source files or checkpoints during execution.
 
 The Linux integration test includes SIGKILL during multiline CSV, an edited cursor, same-size output corruption and changed settings. Power loss, network filesystems and partial disk failures remain unqualified.
 

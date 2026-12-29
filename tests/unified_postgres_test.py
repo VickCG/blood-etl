@@ -5,7 +5,7 @@ import shutil
 from connector_test import private_cluster
 
 ROWS = 2500
-LABEL = "x" * 1000
+LABEL = "x" * 8000
 COUNT = "SELECT count(*) FROM stores"
 
 
@@ -24,7 +24,7 @@ def write_source(fixture):
 
 def check_contents(fixture):
     assert fixture.sql(COUNT) == str(ROWS)
-    assert fixture.sql(f"{COUNT} WHERE name <> repeat('x', 1000)") == "0"
+    assert fixture.sql(f"{COUNT} WHERE name <> repeat('x', {len(LABEL)})") == "0"
     assert fixture.sql(f"{COUNT} WHERE visits IS NULL") == str(ROWS // 5)
     assert fixture.sql(f"{COUNT} WHERE visits = 0") == str(ROWS - ROWS // 5)
 

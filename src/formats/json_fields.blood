@@ -1,0 +1,258 @@
+namespace etl
+
+const OPEN_BRACE: u8 = 123
+const CLOSE_BRACE: u8 = 125
+const COLON: u8 = 58
+const MAX_CONSECUTIVE_MISSES: u64 = 32
+const QUOTES_PER_MEMBER: u64 = 4
+
+pub struct JsonFields {
+    pub slots: Map<str, u64>
+    pub names: Vec<str>
+    pub column_slots: Vec<u64>
+    pub spans: Vec<FieldSpan>
+    pub filled: u64
+    pub position: u64
+    pub misses: u64
+}
+
+fn absent_span() -> FieldSpan {
+    FieldSpan { from: 0, to: 0, next: 0 }
+}
+
+fn new_json_fields(columns: Vec<str>) -> JsonFields {
+    let slots: Map<str, u64> = std.Map.new()
+    let names: Vec<str> = []
+    let column_slots: Vec<u64> = []
+    let spans: Vec<FieldSpan> = []
+
+    for index in 0..columns.len() {
+        if !slots.contains_str(columns[index]) {
+            slots.put(columns[index].clone(), names.len())
+            names.push(columns[index].clone())
+            spans.push(absent_span())
+        }
+        column_slots.push(slots.get_cloned_str(columns[index]) ?? 0)
+    }
+    JsonFields {
+        slots: slots, names: names, column_slots: column_slots,
+        spans: spans, filled: 0, position: 0, misses: 0
+    }
+}
+
+fn member_span(fields: JsonFields, column: u64) -> FieldSpan {
+    fields.spans[fields.column_slots[column]]
+}
+
+fn read_plain_string(record: [u8], at: u64) -> Option<FieldSpan> {
+    if at >= record.len || record[at] != QUOTE { return .None }
+    let close = std.json.find_escape(record, at + 1)
+    if close == record.len || record[close] != QUOTE { return .None }
+    .Some(FieldSpan { from: at + 1, to: close, next: std.json.skip_ws(record, close + 1) })
+}
+
+fn find_slot(name: [u8], fields: JsonFields) -> Option<u64> {
+    let expected = fields.position
+    if expected < fields.names.len() && std.bytes.eq(name, fields.names[expected]) {
+        return .Some(expected)
+    }
+    try {
+        fields.slots.get_cloned_str(std.bytes.to_str(name)?)
+    } catch { std.Malformed { .. } => .None }
+}
+
+fn store_member(name: [u8], value: FieldSpan, mut fields: JsonFields) {
+    let found = find_slot(name, fields)
+    fields.position += 1
+    let .Some(slot) = found else { return }
+    if fields.spans[slot].from == 0 { fields.filled += 1 }
+    fields.spans[slot] = value
+}
+
+fn forget_members(mut fields: JsonFields) {
+    fields.filled = 0
+    fields.position = 0
+    for slot in 0..fields.spans.len() {
+        fields.spans[slot] = absent_span()
+    }
+}
+
+fn closes_object(record: [u8], at: u64, fields: JsonFields) -> bool {
+    if at >= record.len || record[at] != CLOSE_BRACE { return false }
+    if std.json.skip_ws(record, at + 1) != record.len { return false }
+    fields.filled == fields.names.len()
+}
+
+fn locate_members(record: [u8], mut fields: JsonFields) -> bool {
+    if fields.misses >= MAX_CONSECUTIVE_MISSES { return false }
+    if scan_members(record, mut fields) {
+        fields.misses = 0
+        return true
+    }
+    fields.misses += 1
+    false
+}
+
+fn scan_members(record: [u8], mut fields: JsonFields) -> bool {
+    forget_members(mut fields)
+    let at = std.json.skip_ws(record, 0)
+    if at >= record.len || record[at] != OPEN_BRACE { return false }
+
+    while true {
+        let start = std.json.skip_ws(record, at + 1)
+        let .Some(key) = read_plain_string(record, start) else { return false }
+        if key.next >= record.len || record[key.next] != COLON { return false }
+        let after_colon = std.json.skip_ws(record, key.next + 1)
+        let .Some(value) = read_plain_string(record, after_colon) else { return false }
+
+        store_member(record[key.from..key.to], value, mut fields)
+        at = value.next
+        if at >= record.len || record[at] != COMMA { return closes_object(record, at, fields) }
+    }
+    false
+}
+
+fn mark_members(record: [u8], quotes: Vec<u64>, mut fields: JsonFields) -> bool {
+    if quotes.len() == 0 || quotes.len() % QUOTES_PER_MEMBER != 0 { return false }
+    if !is_only(record[0..quotes[0]], OPEN_BRACE) { return false }
+    forget_members(mut fields)
+
+    let first: u64 = 0
+    while first < quotes.len() {
+        if !mark_member(record, quotes[first..first + QUOTES_PER_MEMBER], mut fields) { return false }
+        first += QUOTES_PER_MEMBER
+        let is_last = first == quotes.len()
+        let until = if is_last { record.len } else { quotes[first] }
+        let separator = if is_last { CLOSE_BRACE } else { COMMA }
+        if !is_only(record[quotes[first - 1] + 1..until], separator) { return false }
+    }
+    fields.filled == fields.names.len()
+}
+
+fn mark_member(record: [u8], quotes: [u64], mut fields: JsonFields) -> bool {
+    if !is_only(record[quotes[1] + 1..quotes[2]], COLON) { return false }
+    let value = FieldSpan { from: quotes[2] + 1, to: quotes[3], next: quotes[3] + 1 }
+    store_member(record[quotes[0] + 1..quotes[1]], value, mut fields)
+    true
+}
+
+fn is_only(gap: [u8], byte: u8) -> bool {
+    if gap.len == 1 { return gap[0] == byte }
+    let at = std.json.skip_ws(gap, 0)
+    at < gap.len && gap[at] == byte && std.json.skip_ws(gap, at + 1) == gap.len
+}
+
+priv fn agrees_with_parser(record: [u8], mut fields: JsonFields) -> bool {
+    let parser = std.json.Doc.new()
+    let is_parsed = try {
+        std.json.Doc.parse_bytes_into(mut parser, record)?
+        true
+    } catch { std.json.Bad => false }
+    if !is_parsed || !parser.root().is_object() { return false }
+
+    let .Some(node) = parser.root().get("a") else { return false }
+    let .Some(value) = node.as_str_bytes() else { return false }
+    let span = member_span(fields, 0)
+    std.bytes.eq(value, record[span.from..span.to])
+}
+
+priv fn push_tokens(mut record: std.bytes.Bytes, tokens: Vec<str>, seed: u64) {
+    let rest = seed
+    while rest > 0 {
+        rest -= 1
+        record.push_str(tokens[rest % tokens.len()])
+        rest = rest / tokens.len()
+    }
+}
+
+test "located members agree with the JSON parser on every short token sequence" {
+    let tokens: Vec<str> = [
+        "{", "}", "\"a\":\"x\"", "\"b\":\"\"", "\"a\"", "\"é\"", ":", ",", " ", "\"", "\\",
+        "\x01", "1"
+    ]
+    let fields = new_json_fields(["a"])
+    let record = std.bytes.Bytes.new()
+    let accepted: u64 = 0
+
+    for seed in 0..402_234 {
+        record.clear()
+        record.push_str("{")
+        push_tokens(mut record, tokens, seed)
+        record.push_str("}")
+        if !scan_members(record.view_of(), mut fields) { continue }
+        assert agrees_with_parser(record.view_of(), mut fields)
+        accepted += 1
+    }
+    assert accepted > 50
+}
+
+priv fn mark_line(record: std.bytes.Bytes, mut fields: JsonFields) -> bool {
+    let line = std.bytes.Bytes.new()
+    line.push_bytes(record.view_of())
+    line.push_str("\n................................")
+    let marks = new_record_marks(false)
+    if mark_record(line.view_of(), 0, mut marks) is .None { return false }
+    mark_members(record.view_of(), marks.delimiters, mut fields)
+}
+
+test "marked members agree with the JSON parser on every short token sequence" {
+    let tokens: Vec<str> = [
+        "{", "}", "\"a\":\"x\"", "\"b\":\"\"", "\"a\"", "\"é\"", ":", ",", " ", "\"", "\\",
+        "\x01", "1"
+    ]
+    let fields = new_json_fields(["a"])
+    let record = std.bytes.Bytes.new()
+    let accepted: u64 = 0
+
+    for seed in 0..402_234 {
+        record.clear()
+        record.push_str("{")
+        push_tokens(mut record, tokens, seed)
+        record.push_str("}")
+        if !mark_line(record, mut fields) { continue }
+        assert agrees_with_parser(record.view_of(), mut fields)
+        accepted += 1
+    }
+    assert accepted > 50
+}
+
+test "members keep the last duplicate and ignore other fields" {
+    let fields = new_json_fields(["b", "a", "b"])
+    let record = std.bytes.Bytes.new()
+    record.push_str(" { \"a\" : \"1\" , \"other\":\"\", \"b\":\"2\",\"b\":\"last\" } ")
+    assert locate_members(record.view_of(), mut fields)
+
+    let first = member_span(fields, 0)
+    let repeated = member_span(fields, 2)
+    assert std.bytes.eq(record.view_range(first.from, first.to), "last")
+    assert repeated.from == first.from
+}
+
+test "anything beyond a flat object of plain strings is left to the parser" {
+    let samples: Vec<str> = [
+        "{}", "{\"a\":1}", "{\"a\":null}", "{\"a\":\"x\\n\"}", "{\"\\u0061\":\"x\"}",
+        "{\"a\":\"x\",}", "{\"a\":\"x\"}{", "{\"b\":\"x\"}", "[\"a\"]", "\u{feff}{\"a\":\"x\"}"
+    ]
+    let fields = new_json_fields(["a"])
+    for index in 0..samples.len() {
+        assert !scan_members(samples[index], mut fields)
+    }
+}
+
+test "repeated misses stop the scan until new fields are made" {
+    let record = std.bytes.Bytes.new()
+    record.push_str("{\"a\":\"x\"}")
+    let number = std.bytes.Bytes.new()
+    number.push_str("{\"a\":1}")
+
+    let fields = new_json_fields(["a"])
+    for miss in 1..MAX_CONSECUTIVE_MISSES {
+        assert !locate_members(number.view_of(), mut fields)
+    }
+    assert locate_members(record.view_of(), mut fields)
+
+    for miss in 0..MAX_CONSECUTIVE_MISSES {
+        assert !locate_members(number.view_of(), mut fields)
+    }
+    assert !locate_members(record.view_of(), mut fields)
+}

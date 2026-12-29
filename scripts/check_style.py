@@ -5,7 +5,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 STRING = re.compile(r'r(#*)".*?"\1|"(?:\\.|[^"\\])*"')
-FUNCTION = re.compile(r"^(?:pub\s+)?fn\s+\w+\s*\(|^test\s+")
+FUNCTION = re.compile(r"^(?:(?:pub|priv)\s+)?fn\s+\w+\s*\(|^test\s+")
 BLOCK = re.compile(r"\b(for|while|loop|if|match|try|catch|else)\b|[{}]")
 LOOPS = {"for", "while", "loop"}
 

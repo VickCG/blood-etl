@@ -1,0 +1,75 @@
+namespace etl
+
+fn sync_ahead(accepted_path: str, rejected_path: str)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    sync_file(accepted_path)?
+    sync_file(rejected_path)?
+}
+
+fn seal_while_syncing(input: std.os.Fd, mut job: PipelineRun, previous: SealedPart)
+    -> SealedPart needs { std.sys.Fs, std.tasks.Tasks }
+    fails { std.sys.IoError, std.Malformed, Conflict } {
+    let accepted = std.path.OsPath.to_str(std.sys.AtomicFile.temp_path(previous.files.accepted))?
+    let rejected = std.path.OsPath.to_str(std.sys.AtomicFile.temp_path(previous.files.rejected))?
+
+    let (following, synced) = scope {
+        let syncing = fork { sync_ahead(accepted, rejected)? }
+        errdefer std.tasks.Task.cancel(move syncing)
+        let following = seal_part(input, mut job)?
+        (following, std.tasks.Task.join(move syncing))
+    }
+    keep_synced(move following, move synced)?
+}
+
+fn keep_synced(move following: SealedPart, move synced: std.Result<(), std.sys.IoError>)
+    -> SealedPart needs { std.sys.Fs } fails { std.sys.IoError } {
+    match synced {
+        .Ok(_) => following,
+        .Err(error) => {
+            abort_sealed(move following)
+            fail error
+        }
+    }
+}
+
+fn abort_sealed(move part: SealedPart) needs { std.sys.Fs } {
+    let SealedPart { files, progress, manifest_path } = part
+    abort_part(move files)
+}
+
+fn discard_part(move part: Option<SealedPart>) needs { std.sys.Fs } {
+    match part {
+        .Some(sealed) => { abort_sealed(move sealed) }
+        .None => {}
+    }
+}
+
+fn require_part(move part: Option<SealedPart>) -> SealedPart fails { Conflict } {
+    match part {
+        .Some(sealed) => sealed,
+        .None => { fail Conflict {} }
+    }
+}
+
+fn publish_previous(move previous: SealedPart, move following: Option<SealedPart>)
+    -> SealedPart needs { std.sys.Fs } fails { std.sys.IoError, Conflict } {
+    match try publish_sealed(move previous) {
+        .Ok(_) => require_part(move following)?,
+        .Err(error) => {
+            discard_part(move following)
+            fail error
+        }
+    }
+}
+
+fn write_parts(input: std.os.Fd, mut job: PipelineRun)
+    needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, Conflict, std.Malformed } {
+    if job.cursor.offset >= job.input_bytes { return }
+    let sealed = seal_part(input, mut job)?
+
+    while job.cursor.offset < job.input_bytes {
+        let following: Option<SealedPart> = try seal_while_syncing(input, mut job, sealed)
+        sealed = publish_previous(move sealed, move following)?
+    }
+    publish_sealed(move sealed)?
+}

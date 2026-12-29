@@ -1,5 +1,7 @@
 namespace etl
 
+const LEGACY_BATCH_BYTES: u64 = 1_048_576
+
 @derive(std.Json)
 pub struct LegacyRow {
     pub id: u64
@@ -14,6 +16,11 @@ pub struct LegacyState {
     pub rows: u64
     pub rejected: u64
     pub complete: bool
+}
+
+pub struct LegacyBatch {
+    pub accepted: std.bytes.Bytes
+    pub rejected: std.bytes.Bytes
 }
 
 fn transform_legacy_row(line: str) -> Option<str> {
@@ -63,9 +70,9 @@ fn restore_legacy(directory: str, source: str)
 }
 
 fn read_legacy_batch(mut reader: std.io.FdLineReader, mut state: LegacyState)
-    -> Batch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.io.TooLong } {
-    let batch = new_batch()
-    while batch.accepted.len() + batch.rejected.len() < TARGET_BATCH_BYTES {
+    -> LegacyBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.io.TooLong } {
+    let batch = LegacyBatch { accepted: std.bytes.Bytes.new(), rejected: std.bytes.Bytes.new() }
+    while batch.accepted.len() + batch.rejected.len() < LEGACY_BATCH_BYTES {
         if reader.next_line()? is .Some(line) {
             append_legacy_row(mut batch, mut state, line)
         } else { break }
@@ -73,7 +80,7 @@ fn read_legacy_batch(mut reader: std.io.FdLineReader, mut state: LegacyState)
     batch
 }
 
-fn append_legacy_row(mut batch: Batch, mut state: LegacyState, line: str) {
+fn append_legacy_row(mut batch: LegacyBatch, mut state: LegacyState, line: str) {
     state.rows += 1
     if transform_legacy_row(line) is .Some(value) {
         batch.accepted.push_str("$value\n")

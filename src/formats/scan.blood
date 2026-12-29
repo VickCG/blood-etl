@@ -1,0 +1,127 @@
+namespace etl
+
+const BLOCK_BYTES: u64 = 32
+const BACKSLASH: u8 = 92
+const LAST_CONTROL_BYTE: u8 = 31
+const FIRST_WIDE_BYTE: u8 = 128
+const LAST_BYTE: u8 = 255
+
+pub struct RecordMarks {
+    pub delimiter: u8
+    pub breaker: u8
+    pub delimiters: Vec<u64>
+    pub is_usable: bool
+    pub is_ascii: bool
+}
+
+@derive(Copy)
+pub enum Stop {
+    End(u64)
+    Clear
+    Unsupported
+}
+
+fn new_record_marks(is_csv: bool) -> RecordMarks {
+    RecordMarks {
+        delimiter: if is_csv { COMMA } else { QUOTE },
+        breaker: if is_csv { QUOTE } else { BACKSLASH },
+        delimiters: [], is_usable: false, is_ascii: true
+    }
+}
+
+fn mark_record(data: [u8], start: u64, mut marks: RecordMarks) -> Option<u64> {
+    marks.delimiters.clear()
+    marks.is_usable = false
+    marks.is_ascii = true
+    let delimiter = std.simd.u8x32.splat(marks.delimiter)
+    let breaker = std.simd.u8x32.splat(marks.breaker)
+    let backslash = std.simd.u8x32.splat(BACKSLASH)
+    let at = start
+
+    while at + BLOCK_BYTES <= data.len {
+        let block = std.simd.u8x32.load(data, at)
+        let is_control = block.in_range(0, LAST_CONTROL_BYTE)
+        let is_wide = block.in_range(FIRST_WIDE_BYTE, LAST_BYTE)
+        let is_breaking = (block == breaker) | (block == backslash)
+        let stops: u32 = (is_control | is_wide | is_breaking).bitmask()
+        let found: u32 = (block == delimiter).bitmask()
+
+        let stop = if stops == 0 { Stop.Clear } else { inspect_stops(data[at..data.len], stops, mut marks) }
+        if stop is .Unsupported { return .None }
+        if stop is .End(index) {
+            push_hits(found & below(index), at - start, mut marks.delimiters)
+            marks.is_usable = true
+            return .Some(at + index)
+        }
+        push_hits(found, at - start, mut marks.delimiters)
+        at += BLOCK_BYTES
+    }
+    .None
+}
+
+fn below(index: u64) -> u32 {
+    (1u32 << index.to_u32()) - 1
+}
+
+fn inspect_stops(rest_of_data: [u8], stops: u32, mut marks: RecordMarks) -> Stop {
+    let rest = stops
+    while rest != 0 {
+        let index = rest.trailing_zeros().to_u64()
+        let byte = rest_of_data[index]
+        if byte == NEWLINE { return .End(index) }
+        rest = rest & (rest - 1)
+        if byte >= FIRST_WIDE_BYTE {
+            marks.is_ascii = false
+            continue
+        }
+        if !is_line_end_return(rest_of_data, index) { return .Unsupported }
+    }
+    .Clear
+}
+
+fn is_line_end_return(data: [u8], index: u64) -> bool {
+    if data[index] != CARRIAGE_RETURN || index + 1 >= data.len { return false }
+    data[index + 1] == NEWLINE
+}
+
+fn push_hits(mask: u32, offset: u64, mut positions: Vec<u64>) {
+    let rest = mask
+    while rest != 0 {
+        positions.push(offset + rest.trailing_zeros().to_u64())
+        rest = rest & (rest - 1)
+    }
+}
+
+priv fn scan_text(text: str, mut marks: RecordMarks) -> Option<u64> {
+    let data = std.bytes.Bytes.new()
+    data.push_str(text)
+    data.push_str("\n................................")
+    mark_record(data.view_of(), 0, mut marks)
+}
+
+test "marking finds the record end and every delimiter across blocks" {
+    let marks = new_record_marks(true)
+    assert scan_text("a,bb,0123456789012345678901234567890123456789,,z", mut marks) == .Some(48)
+    assert marks.delimiters.len() == 4
+    assert marks.delimiters[0] == 1
+    assert marks.delimiters[1] == 4
+    assert marks.delimiters[2] == 45
+    assert marks.delimiters[3] == 46
+    assert marks.is_usable && marks.is_ascii
+}
+
+test "marking keeps a CRLF ending and notes non-ASCII bytes" {
+    let marks = new_record_marks(true)
+    assert scan_text("Hà,Nội\r", mut marks) == .Some(10)
+    assert marks.delimiters.len() == 1
+    assert marks.is_usable && !marks.is_ascii
+}
+
+test "marking leaves quotes, escapes and control bytes to the general reader" {
+    let samples: Vec<str> = ["a,\"b\"", "a\\b", "a\tb", "a\rb", "a\x00b", "0123456789012345678901234567890\ra"]
+    let marks = new_record_marks(true)
+    for index in 0..samples.len() {
+        assert scan_text(samples[index], mut marks) is .None
+        assert !marks.is_usable
+    }
+}

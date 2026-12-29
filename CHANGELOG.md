@@ -12,15 +12,21 @@ Notable changes to this project. There is no release yet.
 - `pg-load-columns` and `sqlite-load-columns` load JSONL into the columns of an existing table and refuse values the column would change.
 - Version 3 plans run from a CSV or JSONL file into a PostgreSQL or SQLite table with one `run` command and resume after an interruption.
 - A `decimal` cast keeps every digit, for money columns. Version 3 plans accept it for PostgreSQL targets.
+- A version 3 plan can load several tables with `streams`.
+- Pipelines can write zstd-compressed parts with `output` set to `jsonl.zst` or `csv.zst`.
 
 ### Changed
 
 - The license is Apache 2.0 instead of MIT.
 - The repository is organized into `src`, `tests`, `docs`, `examples` and `benchmarks`. The Blood package is at the root, so build and test commands run from there.
 - Sources are grouped into layers with a checked dependency direction.
+- Pipelines parse and write records without copying each field, and publish a part after about 16 MiB of output instead of about 1 MiB. An interrupted run repeats more work than before.
+- Records without quotes, escapes or control bytes are located in one SIMD pass.
+- A finished part is synced while the next one is filled. An interrupted run can repeat two parts.
 
 ### Fixed
 
 - A run killed before its first checkpoint can resume.
+- A version 3 plan that failed before staging any row no longer blocks its state directory after it is corrected.
 - Failed and interrupted exports no longer leave pending files behind.
 - `pg-export` no longer publishes a partial file and moves past the missing rows when `psql` loses output and exits 0, for example on a full disk. Export again into a new directory if an earlier build may have done so.

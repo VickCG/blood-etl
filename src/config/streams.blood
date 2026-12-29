@@ -1,0 +1,72 @@
+namespace etl
+
+const MAX_STREAMS: u64 = 64
+
+struct StreamContext {
+    pub target: Target
+    pub state: str
+}
+
+fn parse_streams(raw: str) -> Vec<Job> fails { InvalidPlan } {
+    try {
+        build_streams(raw)?
+    } catch {
+        _ => { fail InvalidPlan {} }
+    }
+}
+
+fn build_streams(raw: str) -> Vec<Job> fails { std.json.Bad, InvalidPlan } {
+    let document = std.json.Doc.parse(raw)?
+    let root = document.root()
+    check_keys(root, ["version", "target", "state", "streams"])?
+    require_job_version(root)?
+    let context = parse_context(root)?
+    let streams = require_member(root, "streams")?
+    if !streams.is_object() || streams.len() == 0 || streams.len() > MAX_STREAMS {
+        fail InvalidPlan {}
+    }
+
+    let jobs: Vec<Job> = []
+    let seen: Map<str, bool> = std.Map.new()
+    let fields = streams.fields()
+    while fields.next(streams) is .Some(field) {
+        let table = field.key_str()
+        if seen.contains_str(table) { fail InvalidPlan {} }
+        seen.put(table.clone(), true)
+        jobs.push(build_stream(table, field.value, context)?)
+    }
+    jobs
+}
+
+fn parse_context(root: std.json.DocNode) -> StreamContext fails { InvalidPlan } {
+    let target = require_member(root, "target")?
+    check_keys(target, ["type", "path"])?
+    StreamContext { target: read_target(target, "")?, state: require_state(root)? }
+}
+
+fn build_stream(table: str, node: std.json.DocNode, context: StreamContext)
+    -> Job fails { InvalidPlan } {
+    if !is_identifier(table) { fail InvalidPlan {} }
+    check_keys(node, ["source", "columns"])?
+    let target = Target {
+        kind: context.target.kind.clone(), path: context.target.path.clone(), table: table.clone()
+    }
+    let spec = JobSpec {
+        source: parse_source(require_member(node, "source")?)?,
+        target: target,
+        set: parse_columns(require_member(node, "columns")?)?
+    }
+    compile_job(spec, "${context.state}/$table")?
+}
+
+test "streams compile to one job per table in file order" {
+    let shared = r#""version":3,"target":{"type":"postgres"},"state":"out""#
+    let stream = r#"{"source":{"format":"csv","path":"a.csv"},"columns":{"id":{"type":"integer"}}}"#
+    let good: Option<Vec<Job>> = try parse_streams("{$shared,\"streams\":{\"b\":$stream,\"a\":$stream}}")
+    let twice: Option<Vec<Job>> = try parse_streams("{$shared,\"streams\":{\"a\":$stream,\"a\":$stream}}")
+    let empty: Option<Vec<Job>> = try parse_streams("{$shared,\"streams\":{}}")
+    assert good is .Some(jobs) && jobs.len() == 2
+    assert good is .Some(ordered) && ordered[0].target.table == "b" && ordered[1].state == "out/a"
+    assert twice is .None
+    assert empty is .None
+}
