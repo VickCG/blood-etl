@@ -129,7 +129,7 @@ def injected_phase(case):
 def full_disk_phase(case):
     expected = reference(case)
     summary = new_summary()
-    for free_kib in FREE_KIB:
+    for free_kib in case.free_kib or FREE_KIB:
         outcome = attempt(full_disk_trial, case, (expected, free_kib))
         record(summary, (f"{free_kib} KiB free", outcome), case)
     outcomes = summary["outcomes"]
@@ -176,6 +176,7 @@ def run_phase(phase, volume, cases):
         for case_type in cases:
             case = case_type(Path(directory), volume)
             summary = phase(case)
+            shutil.rmtree(case.out, ignore_errors=True)
             results[case.name] = summary
             print(phase.__name__, case.name, dict(summary["outcomes"]),
                   "broken:", len(summary["broken"]), "leftovers:", summary["most_leftover_files"],

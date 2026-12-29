@@ -1,11 +1,13 @@
 """Commands exercised under disk exhaustion and what each one must preserve."""
 import json
 from pathlib import Path
+import random
 import shutil
 import sqlite3
 import tempfile
 
 ROWS = 3000
+MULTI_PART_ROWS = 40_000
 
 
 def row_text(number, label):
@@ -19,6 +21,7 @@ def mixed_input():
 
 class Case:
     success_exit = 0
+    free_kib = None
 
     def __init__(self, inputs, volume):
         self.inputs = inputs
@@ -44,6 +47,7 @@ class Case:
 
 class DirectoryCase(Case):
     state_name = "manifest.json"
+    extension = "jsonl"
 
     def check_after_failure(self, expected):
         current = self.published()
@@ -51,7 +55,7 @@ class DirectoryCase(Case):
             return
         state = json.loads(current[self.state_name])
         for index in range(state["parts"]):
-            names = (f"part-{index}.jsonl", f"reject-{index}.jsonl")
+            names = (f"part-{index}.{self.extension}", f"reject-{index}.jsonl")
             assert [current.get(name) for name in names] == [expected.get(name) for name in names], (
                 "committed part differs", index)
         assert not state.get("complete") or current == expected, "marked complete too early"
@@ -80,6 +84,38 @@ class PipelineCase(DirectoryCase):
 
     def arguments(self):
         return ["run", str(self.inputs / "plan.json")]
+
+
+def noisy_row(number):
+    if number % 700 == 0:
+        return "bad\n"
+    name = random.Random(number).randbytes(500).hex()
+    return json.dumps(dict(id=number, name=name)) + "\n"
+
+
+class MultiPartCase(DirectoryCase):
+    """Three parts, so one is synced while the next is filled."""
+
+    name = "multi-part"
+    free_kib = [0, 64, 1024, 8192, 17408, 24576, 34816, 40960, 49152, 57344]
+
+    def prepare(self):
+        source = self.inputs / "multi.jsonl"
+        if not source.exists():
+            source.write_text("".join(map(noisy_row, range(1, MULTI_PART_ROWS + 1))))
+        columns = [dict(field="name", alias="name", trim=True, required=True)]
+        plan = dict(version=1, input=str(source), directory=str(self.out), format="jsonl",
+                    output=self.extension, columns=columns)
+        (self.inputs / f"{self.name}.json").write_text(json.dumps(plan))
+
+    def arguments(self):
+        return ["run", str(self.inputs / f"{self.name}.json")]
+
+
+class PackedMultiPartCase(MultiPartCase):
+    name = "multi-part-zstd"
+    extension = "jsonl.zst"
+    free_kib = [0, 64, 1024, 4096, 9216, 13312, 18432, 22528, 32768, 49152]
 
 
 class SqliteExportCase(DirectoryCase):
@@ -201,5 +237,5 @@ class ParquetCase(Case):
             super().resume(run, expected)
 
 
-CASES = [LegacyCase, PipelineCase, SqliteExportCase, SqliteLoadCase, SqliteColumnLoadCase,
-         SqliteJobCase, ParquetCase]
+CASES = [LegacyCase, PipelineCase, MultiPartCase, PackedMultiPartCase, SqliteExportCase,
+         SqliteLoadCase, SqliteColumnLoadCase, SqliteJobCase, ParquetCase]
