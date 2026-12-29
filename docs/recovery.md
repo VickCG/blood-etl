@@ -56,6 +56,26 @@ All 30 interruptions recovered and every output file matched the uninterrupted r
 
 The Release workflow repeats this test and the disk-full test on the executable it publishes and records the results, with that executable's SHA-256, as annotations on the run.
 
+## Release v0.1.0-alpha.2 candidate
+
+Run on 2026-12-29 by the [Release workflow](https://github.com/VickCG/blood-etl/actions/runs/52467657348) on commit cddc2bf, Blood 0.0.25 release build, on a GitHub-hosted Ubuntu 24.04 x86-64 runner, seed 20261228. Binary SHA-256 `f0dc68b86c8df69f0c1eb7a091af3e60b6f5e19f5adfe80fdf9bac555d6daee0`.
+
+All 30 interruptions recovered and every output file matched the uninterrupted run and the independent reference. The first-checkpoint case also recovered.
+
+| Measure | Value |
+| --- | --- |
+| Input | 2 GiB of JSONL |
+| Parts | 22, the last kill left 18 committed |
+| Uninterrupted run | 1.46 s |
+| Process start to first new commit, attempts without strace | minimum 0.15 s, median 0.18 s, maximum 0.56 s |
+| Peak process RSS | 6,820 KiB |
+| Output directory at its largest | 922,601,772 bytes |
+| Temporary files left after 30 kills | 97 |
+
+Parts are now about 16 MiB, and a killed run can leave the temporary files of two of them. Alpha.1 reached 322,271,777 bytes on the same test. The two runs used different machines, so their times are not comparable.
+
+The same workflow ran [part_recovery_test.py](../tests/part_recovery_test.py), which kills or fails a three-part run at every fsync and rename for each output format, and [upgrade_test.py](../tests/upgrade_test.py), which resumes jobs that alpha.1 left unfinished.
+
 ## Fixed: first checkpoint
 
 The first run of this experiment, on commit d90b471, found that a run killed before its first manifest was renamed into place could not resume. The temporary file made the directory look used, so every later run exited 1. The legacy runner, configured pipelines and connector export shared the rule. All three now treat a directory holding only temporary files of their own state file as new. [first_checkpoint_test.py](../tests/first_checkpoint_test.py) failed for all three before the change and passes after it.
@@ -100,6 +120,23 @@ The same test ran on 2026-12-29 on the executable described under [the release r
 | sqlite-job | 166 | 16 | 0 |
 | parquet | 28 | 16 | 0 |
 | pg-export | 232 | 16 | 0 |
+
+### Release v0.1.0-alpha.2 candidate
+
+The [same workflow run](https://github.com/VickCG/blood-etl/actions/runs/52467657348) repeated the test with two cases added: a three-part pipeline with plain and with zstd output, so that a part is synced while the next one is filled. No trial was broken.
+
+| Command | Injected trials | Full-volume trials | Broken |
+| --- | --- | --- | --- |
+| legacy | 73 | 16 | 0 |
+| pipeline | 50 | 16 | 0 |
+| multi-part | 179 | 10 | 0 |
+| multi-part, zstd | 179 | 10 | 0 |
+| sqlite-export | 73 | 16 | 0 |
+| sqlite-load | 27 | 16 | 0 |
+| sqlite-load-columns | 28 | 16 | 0 |
+| sqlite-job | 86 | 16 | 0 |
+| parquet | 28 | 16 | 0 |
+| pg-export | 233 | 16 | 0 |
 
 ### Fixed: pg-export lost rows
 
