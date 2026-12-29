@@ -57,7 +57,7 @@ mkdir pg-snapshot
 ./blood-etl pg-load pg-snapshot/part-0.jsonl store_archive
 ```
 
-Use lower-case SQL identifiers in public, up to 63 bytes, starting with a letter or underscore. Export reads the whole source row under repeatable-read, read-only isolation. The client fetches 64 records at a time. psql can lose output and still exit 0, so a second query in the same snapshot returns the row count and byte length, and the export publishes nothing unless the received file matches both. In one test of 400,000 rows of about 220 bytes on a shared VM this raised the median export time from 4.7 s to 6.0 s over seven runs each. Load stages local JSONL via psql copy in one transaction. The target requires a unique id, a JSONB payload column and permission to create temporary tables. Unchanged payloads skip updates. Triggers and other external effects need their own idempotency policy.
+Use lower-case SQL identifiers in public, up to 63 bytes, starting with a letter or underscore. Export reads the whole source row under repeatable-read, read-only isolation. The client fetches 64 records at a time. psql can lose output and still exit 0, so a second query in the same snapshot returns the row count and byte length, and the export publishes nothing unless the received file matches both. In one test of 400,000 rows of about 220 bytes on a virtual machine this raised the median export time from 4.7 s to 6.0 s over seven runs each. Load stages local JSONL via psql copy in one transaction. The target requires a unique id, a JSONB payload column and permission to create temporary tables. Unchanged payloads skip updates. Triggers and other external effects need their own idempotency policy.
 
 ## Table columns
 
@@ -110,7 +110,7 @@ Run `python3 tests/pending_export_test.py ./blood-etl` to check that failed expo
 
 ### Local smoke measurements
 
-On Ubuntu 24.04 x86-64 under Multipass, the Blood 0.0.25 release build moved 100,000 synthetic rows with a numeric id and an 80-character label. Each run created a private PostgreSQL 16.16 cluster and compared all imported payloads with the source. Timings include client startup and the transfer, excluding setup and comparison. No resource quota was imposed.
+On an Ubuntu 24.04 x86-64 virtual machine, the Blood 0.0.25 release build moved 100,000 synthetic rows with a numeric id and an 80-character label. Each run created a private PostgreSQL 16.16 cluster and compared all imported payloads with the source. Timings include client startup and the transfer, excluding setup and comparison. No resource quota was imposed.
 
 | Direction | Three recorded elapsed times (s) | Median (s) |
 | --- | --- | --- |

@@ -1,6 +1,6 @@
 # Unified pipeline: one file from source to table
 
-Experimental. Covers [roadmap](../ROADMAP.md) next addition 2 for file sources.
+Experimental. File sources only.
 
 One command reads a CSV or JSONL file, applies casts and filters and loads the result into the columns of a PostgreSQL or SQLite table. An interrupted run resumes when the same command runs again.
 

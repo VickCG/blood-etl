@@ -21,7 +21,7 @@ Use --size-mib for a shorter rehearsal. Every attempt runs with one CPU, 512 MiB
 
 ## Result, 2026-12-28
 
-Commit d90b471 with the first-checkpoint fix described below, Blood 0.0.25 release build, Ubuntu 24.04 x86-64 under Multipass, kernel 6.8.0-155, 2 vCPUs, seed 20261228. The [raw report](../experiments/recovery/2gib-seed-20261228.json) holds every attempt.
+Commit d90b471 with the first-checkpoint fix described below, Blood 0.0.25 release build, Ubuntu 24.04 x86-64 virtual machine, kernel 6.8.0-155, 2 vCPUs, seed 20261228. The [raw report](../experiments/recovery/2gib-seed-20261228.json) holds every attempt.
 
 All 30 interruptions recovered and the output matched. The first-checkpoint case also recovered.
 
@@ -36,7 +36,7 @@ All 30 interruptions recovered and the output matched. The first-checkpoint case
 | Peak process RSS, uninterrupted and final run | 6,656 KiB |
 | Output directory at end | 358,356,081 bytes, including 12 leftover temporary files |
 
-The combined attempt time includes work redone after each kill and strace overhead on 16 attempts, so it is not a clean measure of restart cost. Elapsed times vary widely on this shared VM. A restart reads every committed part again before continuing.
+The combined attempt time includes work redone after each kill and strace overhead on 16 attempts, so it is not a clean measure of restart cost. Elapsed times vary widely on this VM. A restart reads every committed part again before continuing.
 
 ## Release v0.1.0-alpha.1
 

@@ -23,7 +23,7 @@ Peak memory is the largest resident set of one process, as GNU time reports it. 
 
 ## Setup
 
-- An Ubuntu 24.04 Multipass virtual machine with 2 vCPUs, 4 GB of memory and kernel 6.8.0, on a macOS host shared with other work.
+- An Ubuntu 24.04 virtual machine with 2 vCPUs, 4 GB of memory and kernel 6.8.0, on a host that was not idle.
 - Each run in a systemd scope with one CPU, 512 MiB of memory and no swap. The page cache was dropped before every run, and the tool order rotated each round.
 - blood-etl built from commit 58efbc2 with Blood 0.0.25.
 - DuckDB 1.4.3 with `threads=1` and `memory_limit=384MB`.
@@ -38,7 +38,7 @@ Sling needed two adjustments. It flattens JSONL input only with `flatten` set, a
 - blood-etl makes each output part and checkpoint durable as it goes, about every 1 MiB. The other tools were not asked to. The reports also record the time of a `sync` after each run. Adding it raises DuckDB's medians by at most 1.1 s, and blood-etl remains 2 to 4.5 times slower.
 - Sling's result describes a local file to local file job. In a 20,000-row probe it made about one write call per output row. Nothing here measures its database transfers.
 - Times varied widely between runs, by up to 2.4 times between the fastest and slowest of one case. The host was not idle. Treat small differences as noise.
-- One Sling run of 1,635 s is excluded because the host slept during it. It was repeated, and the report keeps it under `excluded` with the reason.
+- One Sling run of 1,635 s is excluded because the host was suspended during it. It was repeated, and the report keeps it under `excluded` with the reason.
 - These numbers predate the changes measured in the workload suite below.
 
 Not covered: other data types, wide or deeply nested rows, more than one CPU, database sources, and the cost of resuming after an interruption. [Recovery](recovery.md) covers correctness after interruptions.
@@ -83,22 +83,14 @@ A later run of the final build, with the background sync and optional compressio
 
 The virtual disk read at 1.1 to 1.3 GB/s and wrote durably at about 490 MB/s, so a job that writes as much as it reads cannot reach 500 MB/s here. Sizes above 100 MB, other tools on this input and memory growth with size were not measured.
 
-## Local CSV benchmark plan
+## Filtered CSV benchmark
 
-Cap each input at **100 GB** (decimal). Measure the [typed pipeline](typed-pipelines.md) with CSV input, an equality filter and JSONL output. Typed filters currently require JSONL output. Keep unfiltered CSV copies and the historical comparison above in separate reports.
-
-| Input | Purpose |
-|---|---|
-| 100 MB | Check the build and output before tuning |
-| 1 GB | Compare the baseline and candidate on each optimization |
-| 5 GB | Investigate changes in throughput or memory with size |
-| 10 GB | Confirm sustained performance |
-| 100 GB | Manual capacity test when storage permits |
+The job reads CSV, applies an equality filter on the [typed pipeline](typed-pipelines.md) and writes JSONL.
 
 Run `python3 benchmarks/filter_benchmark.py ./blood-etl --size-mb 100` on Linux with GNU time and systemd user scopes. Use a release build. Each 200-byte row contains a unique ten-digit ID, an alternating flag and 186 bytes of padding. The job keeps odd IDs and all three fields. This simple workload excludes quoted fields, casts and malformed rows.
 
 The script runs five times with one CPU quota, 512 MiB of memory and no swap. It times process startup through exit with normal durable commits. It checks counts, order and every output value outside the timer. Cache state is uncontrolled. Record the build, compiler, host load and storage alongside the raw results.
 
-Compare input MB/s by median and range and track the highest process RSS across runs. Repeat with alternating builds if ranges overlap. Prefer higher throughput with equal or lower peak RSS. Report tradeoffs explicitly. Aim for peak RSS below 16 MiB and growth of at most 2 MiB from 1 GB to 100 GB. Treat 500 MB/s as a stretch goal pending sustained measurements. Process RSS excludes filesystem cache and does not establish total container memory.
+Compare input MB/s by median and range and track the highest process RSS across runs. Process RSS excludes filesystem cache and does not establish total container memory.
 
-Check both host and guest free space before large runs. The script checks only the work filesystem and requires 1.7 times input size plus 1 GiB free. Use `--work` to select an existing directory. Only one output set is kept at a time.
+The script checks only the work filesystem and requires 1.7 times input size plus 1 GiB free. Use `--work` to select an existing directory. Only one output set is kept at a time.

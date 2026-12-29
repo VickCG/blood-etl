@@ -80,10 +80,6 @@ Null, empty string, zero and a missing field stay distinct. See [typed pipelines
 
 A [version 3 plan](docs/unified-pipeline.md) runs one CSV or JSONL file into a PostgreSQL or SQLite table with a single `run` command. Limits and recovery are described in [connectors](docs/connectors.md).
 
-## Not yet released
-
-A build from this source also writes zstd-compressed output (`jsonl.zst` or `csv.zst`) and loads several tables from one version 3 plan with `streams`. Neither is in v0.1.0-alpha.1. See the [changelog](CHANGELOG.md).
-
 ## Commands
 
 | Command | Action |
@@ -136,7 +132,7 @@ blood build --release -o blood-etl
 
 ## Documentation
 
-The [roadmap](ROADMAP.md) lists what comes next, the [engineering guide](docs/engineering.md) describes the design and the [structure rules](.claude/rules/project-structure.md) say where code goes. Notable changes are in the [changelog](CHANGELOG.md). Links to files that the release archive does not contain work [on GitHub](https://github.com/VickCG/blood-etl).
+The [engineering guide](docs/engineering.md) describes the design and the [structure rules](.claude/rules/project-structure.md) say where code goes. Notable changes are in the [changelog](CHANGELOG.md). Links to files that the release archive does not contain work [on GitHub](https://github.com/VickCG/blood-etl).
 
 ```text
 src/          Blood sources: core, formats, transforms, config, storage, runner, connectors, cli
@@ -144,12 +140,12 @@ tests/        Python integration tests
 benchmarks/   Performance scripts
 examples/     Runnable plans and input files
 docs/         Contracts, connectors, recovery and the engineering guide
-experiments/  Probes that are not part of the product
+experiments/  Raw benchmark and recovery results
 scripts/      Repository checks and release packaging
 ```
 
 ## Contributing and license
 
-To contribute, start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as described in [SECURITY.md](SECURITY.md). [Codex instructions](AGENTS.md) are shared with [Claude Code](CLAUDE.md) through a direct import. Edit AGENTS.md to change shared instructions.
+To contribute, start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as described in [SECURITY.md](SECURITY.md).
 
 [Apache License 2.0](LICENSE). Copyright notice: [NOTICE](NOTICE). Licenses of code compiled into the executable: [third-party notices](THIRD-PARTY-NOTICES.md).

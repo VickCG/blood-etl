@@ -56,10 +56,6 @@ For documentation changes run `python3 scripts/check_docs.py` and `git diff --ch
 
 To package by hand, run `scripts/package_release.sh VERSION BINARY OUTPUT_DIR` with a clean release build.
 
-## Local documentation checks
-
-Run `python3 scripts/check_docs.py` and `git diff --check` from the repository root. The documentation check uses only the Python standard library. Keep project documentation in English.
-
 ## Pull request checklist
 
 - [ ] Explain the user-visible outcome and how to reproduce it.
@@ -68,11 +64,3 @@ Run `python3 scripts/check_docs.py` and `git diff --check` from the repository r
 - [ ] Include baseline and comparable measurements for performance claims.
 - [ ] Explain new dependencies, distribution rights and packaging impact.
 - [ ] Confirm examples and logs contain no secrets or real customer data.
-
-## Maintainer policy proposed for launch
-
-- Before inviting contributions, test the private security contact, add CODE_OF_CONDUCT.md, verify dependency licenses and redistribution notices, and document who decides contested changes.
-- On pull requests run a clean pinned build, formatting check if supported, unit and contract tests, a small crash/restart test and a CLI smoke test. Keep untrusted PR jobs read-only without release credentials. Pin external actions to reviewed full commit SHAs and schedule dependency updates.
-- Run large memory tests, seeded crash tests and database integration tests separately on a schedule and before release. Avoid noisy wall-clock thresholds on shared CI runners.
-- Protect the default branch with passing required checks once configured. Seek independent review for changes affecting durability or public data exposure. A solo maintainer should record a second-pass review and residual risks when no reviewer is available.
-- Release from a reviewed tag. Verify a clean install on the stated target, run a previous-state upgrade test, and publish checksums, dependency notices, a changelog and rollback instructions. Keep release permissions separate from PR tests. Document breaking changes even during 0.x.

@@ -1,6 +1,6 @@
 # Engineering guide for the Blood ETL CLI
 
-Proposed v0.1 design. Target Linux x86-64, one local process, one writer, a finite immutable input and a local output directory. PostgreSQL reads initially use a frozen test snapshot. The first release is the alpha `v0.1.0-alpha.1`.
+Target Linux x86-64, one local process, one writer, a finite immutable input and a local output directory.
 
 ## 1. Architecture and ownership
 
