@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Blood ETL: local ETL from a single executable</title>
+<meta name="description" content="Transform CSV and JSONL, load SQLite or PostgreSQL and resume from the last committed batch. An alpha command line tool for Linux.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Blood ETL: local ETL from a single executable">
+<meta property="og:description" content="Transform CSV and JSONL, load SQLite or PostgreSQL and resume from the last committed batch.">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>:root{color-scheme:light dark;--base:#f4f7fb;--sunken:#ffffff;--raised:#ebeff4;--selected:#d4dbe5;--text:#1e2227;--quiet:#4e5359;--link:#215da5;--accent:#c52b30;--ok:#206b38;--code-key:#215da5;--code-string:#206b38;--code-literal:#7e4f04;}@media (prefers-color-scheme:dark){:root{--base:#0f1216;--sunken:#080b0f;--raised:#15191e;--selected:#232930;--text:#dee2e7;--quiet:#9a9fa6;--link:#93baed;--accent:#e8605b;--ok:#7ccd8e;--code-key:#93baed;--code-string:#7ccd8e;--code-literal:#e0ae57;}}.dark{color-scheme:dark;--base:#0f1216;--sunken:#080b0f;--raised:#15191e;--selected:#232930;--text:#dee2e7;--quiet:#9a9fa6;--link:#93baed;--accent:#e8605b;--ok:#7ccd8e;--code-key:#93baed;--code-string:#7ccd8e;--code-literal:#e0ae57;}</style>
+<link rel="stylesheet" href="site.css">
+<script src="site.js" defer></script>
+</head>
+<body id="top">
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header dark">
+<div class="wrap bar">
+<a class="wordmark" href="#top">Blood ETL</a>
+<nav class="sections" aria-label="Sections"><a href="#system">System</a>
+<a href="#performance">Benchmarks</a>
+<a href="#pipeline">Pipeline</a>
+<a href="#recovery">Recovery</a></nav>
+<div class="actions">
+<a class="github" href="https://github.com/VickCG/blood-etl">GitHub</a>
+<a class="button small" href="#install">Install</a>
+<details class="menu">
+<summary>Menu</summary>
+<nav aria-label="Menu"><a href="#system">System</a>
+<a href="#performance">Benchmarks</a>
+<a href="#pipeline">Pipeline</a>
+<a href="#recovery">Recovery</a><a href="https://github.com/VickCG/blood-etl">GitHub</a></nav>
+</details>
+</div>
+</div>
+</header>
+<main id="main" tabindex="-1">
+<div class="hero dark">
+<section class="wrap" aria-labelledby="hero-title">
+<p class="eyebrow"><a href="https://github.com/VickCG/blood-etl/releases/tag/v0.1.0-alpha.2">v0.1.0-alpha.2</a> <span>Written in Blood · Alpha</span></p>
+<h1 id="hero-title">Run local ETL from <span>a single executable.</span></h1>
+<p class="lead">Bring every source into one pipeline: clean, type and filter it, load it, and pick up from the last committed batch after an interruption.</p>
+<p class="hero-actions">
+<a class="button" href="#install">Install for Linux</a>
+<a class="button secondary" href="#pipeline">See the pipeline</a>
+</p>
+<ul class="highlights">
+<li><a href="#performance"><strong>1.4–2.3×</strong><span>faster than DuckDB on 1 GB CSV jobs</span></a></li>
+<li><a href="#performance"><strong>5 MiB</strong><span>peak memory, where DuckDB used 99–125 MiB</span></a></li>
+<li><a href="#recovery"><strong>30 / 30</strong><span>interrupted runs recovered to identical output, alpha.1 test</span></a></li>
+</ul>
+</section>
+<section class="system wrap" id="system" tabindex="-1" aria-labelledby="system-title">
+<h2 class="visually-hidden" id="system-title">How data flows through Blood ETL</h2>
+<div class="diagram">
+<div class="column">
+<h3>Sources</h3>
+<ul class="nodes">
+<li><b>CSV</b><span>files</span></li>
+<li><b>JSONL</b><span>one JSON object a line</span></li>
+<li><b>PostgreSQL</b><span>table export</span></li>
+<li><b>SQLite</b><span>etl_rows export</span></li>
+</ul>
+<div class="external">
+<p><b>PDF · DOCX · APIs</b></p>
+<p>Your extractor writes JSONL</p>
+</div>
+</div>
+<div class="wire" aria-hidden="true"></div>
+<div class="engine">
+<h3>Blood ETL <span>one executable</span></h3>
+<ol>
+<li><b>Read</b><span>bounded batches, records up to 1 MiB</span></li>
+<li><b>Clean</b><span>select, rename, trim, typed casts</span></li>
+<li><b>Filter</b><span>keep matching rows, set aside bad ones</span></li>
+<li><b>Commit</b><span>sync output, then record the checkpoint</span></li>
+</ol>
+<p class="engine-foot"><span>Rejects with row number and code</span><span>Resumes from the checkpoint</span></p>
+</div>
+<div class="wire" aria-hidden="true"></div>
+<div class="column">
+<h3>Outputs</h3>
+<ul class="nodes">
+<li><b>JSONL · CSV</b><span>plain or zstd</span></li>
+<li><b>PostgreSQL</b><span>table load, needs psql</span></li>
+<li><b>SQLite</b><span>built in</span></li>
+<li><b>Parquet</b><span>from JSONL, needs DuckDB CLI</span></li>
+</ul>
+</div>
+</div>
+<p class="system-note">Database sources are first exported to JSONL with <code>pg-export</code> or <code>sqlite-export</code>. PDF and Word files need your own extraction step, which is not part of Blood ETL.</p>
+</section>
+</div>
+<section class="section wrap" id="performance" aria-labelledby="performance-title">
+<p class="kicker">Benchmark against DuckDB</p>
+<h2 id="performance-title">1.4 to 2.3 times faster on 1 GB CSV jobs.</h2>
+<p class="section-lead">Same input, same limits, every output record checked. The memory difference is the larger one.</p>
+<p class="legend"><span class="key blood">Blood ETL</span><span class="key duckdb">DuckDB</span></p>
+<div class="charts"><figure class="chart">
+<figcaption><strong>Wall time</strong><span>seconds, shorter is better</span></figcaption>
+<div class="group">
+<p class="group-title"><strong>Full export</strong><span>1 GB CSV, warm cache</span><em>2.3× faster</em></p>
+<div class="bar-row blood">
+<span class="bar-name">Blood ETL</span>
+<span class="bar-track"><i style="width: 24.809525%"></i></span>
+<span class="bar-value">5.21 s</span>
+</div>
+<div class="bar-row duckdb">
+<span class="bar-name">DuckDB</span>
+<span class="bar-track"><i style="width: 56.333332%"></i></span>
+<span class="bar-value">11.83 s</span>
+</div>
+</div><div class="group">
+<p class="group-title"><strong>Clean and filter</strong><span>1 GB CSV, warm cache</span><em>1.9× faster</em></p>
+<div class="bar-row blood">
+<span class="bar-name">Blood ETL</span>
+<span class="bar-track"><i style="width: 26.761906%"></i></span>
+<span class="bar-value">5.62 s</span>
+</div>
+<div class="bar-row duckdb">
+<span class="bar-name">DuckDB</span>
+<span class="bar-track"><i style="width: 51.142857%"></i></span>
+<span class="bar-value">10.74 s</span>
+</div>
+</div><div class="group">
+<p class="group-title"><strong>Full export</strong><span>1 GB CSV, cold cache</span><em>1.9× faster</em></p>
+<div class="bar-row blood">
+<span class="bar-name">Blood ETL</span>
+<span class="bar-track"><i style="width: 52.666668%"></i></span>
+<span class="bar-value">11.06 s</span>
+</div>
+<div class="bar-row duckdb">
+<span class="bar-name">DuckDB</span>
+<span class="bar-track"><i style="width: 100%"></i></span>
+<span class="bar-value">21.00 s</span>
+</div>
+</div><div class="group">
+<p class="group-title"><strong>Clean and filter</strong><span>1 GB CSV, cold cache</span><em>1.4× faster</em></p>
+<div class="bar-row blood">
+<span class="bar-name">Blood ETL</span>
+<span class="bar-track"><i style="width: 40.61905%"></i></span>
+<span class="bar-value">8.53 s</span>
+</div>
+<div class="bar-row duckdb">
+<span class="bar-name">DuckDB</span>
+<span class="bar-track"><i style="width: 57.04762%"></i></span>
+<span class="bar-value">11.98 s</span>
+</div>
+</div>
+</figure> <figure class="chart">
+<figcaption><strong>Peak process memory</strong><span>MiB, shorter is better</span></figcaption>
+<div class="group">
+<p class="group-title"><strong>Full export</strong><span>1 GB CSV, warm cache</span><em>20× less</em></p>
+<div class="bar-row blood">
+<span class="bar-name">Blood ETL</span>
+<span class="bar-track"><i style="width: 4%"></i></span>
+<span class="bar-value">5 MiB</span>
+</div>
+<div class="bar-row duckdb">
+<span class="bar-name">DuckDB</span>
+<span class="bar-track"><i style="width: 79.2%"></i></span>
+<span class="bar-value">99 MiB</span>
+</div>
+</div><div class="group">
+<p class="group-title"><strong>Clean and filter</strong><span>1 GB CSV, warm cache</span><em>25× less</em></p>
+<div class="bar-row blood">
+<span class="bar-name">Blood ETL</span>
+<span class="bar-track"><i style="width: 4%"></i></span>
+<span class="bar-value">5 MiB</span>
+</div>
+<div class="bar-row duckdb">
+<span class="bar-name">DuckDB</span>
+<span class="bar-track"><i style="width: 99.2%"></i></span>
+<span class="bar-value">124 MiB</span>
+</div>
+</div><div class="group">
+<p class="group-title"><strong>Full export</strong><span>1 GB CSV, cold cache</span><em>20× less</em></p>
+<div class="bar-row blood">
+<span class="bar-name">Blood ETL</span>
+<span class="bar-track"><i style="width: 4%"></i></span>
+<span class="bar-value">5 MiB</span>
+</div>
+<div class="bar-row duckdb">
+<span class="bar-name">DuckDB</span>
+<span class="bar-track"><i style="width: 79.2%"></i></span>
+<span class="bar-value">99 MiB</span>
+</div>
+</div><div class="group">
+<p class="group-title"><strong>Clean and filter</strong><span>1 GB CSV, cold cache</span><em>25× less</em></p>
+<div class="bar-row blood">
+<span class="bar-name">Blood ETL</span>
+<span class="bar-track"><i style="width: 4%"></i></span>
+<span class="bar-value">5 MiB</span>
+</div>
+<div class="bar-row duckdb">
+<span class="bar-name">DuckDB</span>
+<span class="bar-track"><i style="width: 100%"></i></span>
+<span class="bar-value">125 MiB</span>
+</div>
+</div>
+</figure></div>
+<div class="method">
+<div>
+<h3>How it was measured</h3>
+<dl>
+<dt>Build</dt><dd>blood-etl built from the v0.1.0-alpha.2 source with Blood 0.0.25</dd>
+<dt>Compared with</dt><dd>DuckDB 1.4.3, threads=1, memory_limit 384MB</dd>
+<dt>Limits</dt><dd>One CPU, 512 MiB, no swap</dd>
+<dt>Machine</dt><dd>Ubuntu 24.04 x86-64 VM with 2 vCPUs and 3 GB, on a laptop running other work</dd>
+<dt>Statistic</dt><dd>Median of 5 runs, tool order rotated</dd>
+</dl>
+<p><a href="https://github.com/VickCG/blood-etl/blob/38b5628/docs/benchmarks.md#baseline-against-duckdb-2026-12-29">Full tables and raw reports</a></p>
+</div>
+<div>
+<h3>Read before quoting</h3>
+<ul><li>On 100 MB inputs the clean and filter job was a tie: 1.78 s against 1.76 s.</li><li>An earlier build on a different workload took 2 to 5 times as long as DuckDB.</li><li>Blood syncs each part and its checkpoint. DuckDB was not asked to sync.</li><li>Times on this machine varied up to twofold between cold runs.</li></ul>
+</div>
+</div>
+<details class="data-table">
+<summary>View the numbers as a table</summary>
+<div class="table-scroll" tabindex="0">
+<table>
+<thead><tr><th scope="col">Job</th><th scope="col">Blood s</th><th scope="col">DuckDB s</th><th scope="col">Blood MiB</th><th scope="col">DuckDB MiB</th></tr></thead>
+<tbody><tr><th scope="row">Full export, 1 GB CSV, warm cache</th><td>5.21</td><td>11.83</td><td>5</td><td>99</td></tr><tr><th scope="row">Clean and filter, 1 GB CSV, warm cache</th><td>5.62</td><td>10.74</td><td>5</td><td>124</td></tr><tr><th scope="row">Full export, 1 GB CSV, cold cache</th><td>11.06</td><td>21.00</td><td>5</td><td>99</td></tr><tr><th scope="row">Clean and filter, 1 GB CSV, cold cache</th><td>8.53</td><td>11.98</td><td>5</td><td>125</td></tr></tbody>
+</table>
+</div>
+</details>
+</section>
+<section class="band" id="advantages" aria-labelledby="advantages-title">
+<div class="wrap">
+<p class="kicker">Why Blood ETL</p>
+<h2 id="advantages-title">Small enough to run anywhere. Strict enough to trust.</h2>
+<ul class="cards"><li><h3>Flat, tiny memory</h3><p>About 5 MiB peak RSS on 100 MB and on 1 GB inputs. It runs beside your application or in a small container.</p></li>
+<li><h3>Resume, do not restart</h3><p>Each part is durable before the checkpoint moves. After a crash, the same command continues where it committed.</p></li>
+<li><h3>One executable</h3><p>No runtime, service or cluster to install. File pipelines and SQLite need nothing else.</p></li>
+<li><h3>Exact types</h3><p><code>decimal</code> keeps every digit. Null, empty string, zero and a missing field stay distinct.</p></li>
+<li><h3>Bad rows do not stop the run</h3><p>They go to a reject file with a row number and code, without copying their content.</p></li>
+<li><h3>Refuses before it corrupts</h3><p>A changed input, plan or committed output stops the resume. Nothing is silently overwritten.</p></li></ul>
+<div class="choice">
+<div class="pick">
+<h3>Choose Blood ETL when</h3>
+<ul>
+<li>the same file job runs again and again, unattended</li>
+<li>memory is tight or shared with other work</li>
+<li>an interrupted job must continue, not start over</li>
+<li>rejected rows have to be accounted for</li>
+</ul>
+</div>
+<div>
+<h3>Choose DuckDB when</h3>
+<ul>
+<li>you need SQL, joins or aggregations</li>
+<li>you are exploring data interactively</li>
+<li>you read formats Blood ETL does not, such as Parquet</li>
+<li>you want macOS, Windows or ARM builds</li>
+</ul>
+</div>
+</div>
+</div>
+</section>
+<section class="section wrap" id="pipeline" tabindex="-1" aria-labelledby="pipeline-title">
+<p class="kicker">Declarative ETL pipeline</p>
+<h2 id="pipeline-title">Schema, transforms, and durability in one plan.</h2>
+<p class="section-lead">Define column selection, whitespace trimming, strict type casts, casing, and row filters in a versioned YAML plan. Invalid records are routed to a reject log with row numbers and error codes while valid batches commit to partitioned output.</p>
+<div class="flow">
+<figure class="window dark">
+<figcaption class="window-bar"><span>stores.csv</span><span>2 rows · raw CSV</span></figcaption>
+<pre tabindex="0"><code id="sample-input">active<span class="tok-punct">,</span>price<span class="tok-punct">,</span>name
+<span class="tok-literal">true</span><span class="tok-punct">,</span><span class="tok-literal">1.25</span><span class="tok-punct">,</span> abc 
+<span class="tok-literal">false</span><span class="tok-punct">,</span><span class="tok-literal">0</span><span class="tok-punct">,</span>xyz
+</code></pre>
+</figure>
+<div class="flow-mid" aria-label="Pipeline stages">
+<div class="flow-connector" aria-hidden="true"></div>
+<ol class="stage-list">
+<li><strong>Select &amp; Trim</strong><span>name → store, trim spaces</span></li>
+<li><strong>Cast &amp; Case</strong><span>upper, float, boolean</span></li>
+<li><strong>Filter &amp; Commit</strong><span>active == true, sync part</span></li>
+</ol>
+<div class="flow-connector" aria-hidden="true"></div>
+</div>
+<div class="flow-out">
+<figure class="window dark">
+<figcaption class="window-bar"><span>part-0.jsonl</span><span>1 row · typed JSONL</span></figcaption>
+<pre tabindex="0"><code id="sample-output"><span class="tok-punct">{</span><span class="tok-key">&quot;store&quot;</span><span class="tok-punct">:</span><span class="tok-string">&quot;ABC&quot;</span><span class="tok-punct">,</span><span class="tok-key">&quot;price&quot;</span><span class="tok-punct">:</span><span class="tok-literal">1.25</span><span class="tok-punct">,</span><span class="tok-key">&quot;active&quot;</span><span class="tok-punct">:</span><span class="tok-literal">true</span><span class="tok-punct">}</span>
+</code></pre>
+</figure>
+<div class="flow-artifacts">
+<span><b>rejects.jsonl</b> 0 malformed</span>
+<span><b>checkpoint</b> batch committed</span>
+</div>
+</div>
+</div>
+<p class="counts">2 rows in · 1 filtered · 1 written</p>
+<p class="note">In this sample, whitespace around &quot; abc &quot; is trimmed and uppercased to &quot;ABC&quot;, fields are cast to float and boolean, and active=false rows are filtered out before writing part-0.jsonl.</p>
+<div class="tabs" data-tabs>
+<div class="tab-list" role="tablist" aria-label="Sample files" hidden>
+<button type="button" role="tab" id="tab-plan" aria-controls="panel-plan">Plan</button>
+<button type="button" role="tab" id="tab-run" aria-controls="panel-run">Run</button>
+</div>
+<section class="snippet window dark" id="panel-plan" aria-labelledby="title-plan">
+<div class="window-bar">
+<h3 id="title-plan">plan.yaml</h3>
+<button type="button" class="copy" data-copy="code-plan" aria-label="Copy plan.yaml" hidden>Copy</button>
+</div>
+<pre tabindex="0"><code id="code-plan"><span class="tok-key">plan:</span>
+  <span class="tok-key">version:</span> <span class="tok-literal">2</span>
+  <span class="tok-key">input:</span> stores.csv
+  <span class="tok-key">directory:</span> out
+  <span class="tok-key">format:</span> csv
+  <span class="tok-key">output:</span> jsonl
+  <span class="tok-key">columns:</span>
+    <span class="tok-punct">-</span> <span class="tok-punct">{</span><span class="tok-key">field:</span> name<span class="tok-punct">,</span> <span class="tok-key">alias:</span> store<span class="tok-punct">,</span> <span class="tok-key">trim:</span> <span class="tok-literal">true</span><span class="tok-punct">,</span> <span class="tok-key">required:</span> <span class="tok-literal">true</span><span class="tok-punct">}</span>
+    <span class="tok-punct">-</span> <span class="tok-punct">{</span><span class="tok-key">field:</span> price<span class="tok-punct">,</span> <span class="tok-key">alias:</span> price<span class="tok-punct">,</span> <span class="tok-key">trim:</span> <span class="tok-literal">true</span><span class="tok-punct">,</span> <span class="tok-key">required:</span> <span class="tok-literal">true</span><span class="tok-punct">}</span>
+    <span class="tok-punct">-</span> <span class="tok-punct">{</span><span class="tok-key">field:</span> active<span class="tok-punct">,</span> <span class="tok-key">alias:</span> active<span class="tok-punct">,</span> <span class="tok-key">trim:</span> <span class="tok-literal">true</span><span class="tok-punct">,</span> <span class="tok-key">required:</span> <span class="tok-literal">true</span><span class="tok-punct">}</span>
+<span class="tok-key">header:</span> <span class="tok-literal">true</span>
+<span class="tok-key">rules:</span>
+  <span class="tok-punct">-</span> <span class="tok-punct">{</span><span class="tok-key">kind:</span> string<span class="tok-punct">,</span> <span class="tok-key">casing:</span> upper<span class="tok-punct">,</span> <span class="tok-key">fallback:</span> <span class="tok-literal">null</span><span class="tok-punct">,</span> <span class="tok-key">equals:</span> <span class="tok-literal">null</span><span class="tok-punct">}</span>
+  <span class="tok-punct">-</span> <span class="tok-punct">{</span><span class="tok-key">kind:</span> float<span class="tok-punct">,</span> <span class="tok-key">casing:</span> keep<span class="tok-punct">,</span> <span class="tok-key">fallback:</span> <span class="tok-literal">null</span><span class="tok-punct">,</span> <span class="tok-key">equals:</span> <span class="tok-literal">null</span><span class="tok-punct">}</span>
+  <span class="tok-punct">-</span> <span class="tok-punct">{</span><span class="tok-key">kind:</span> boolean<span class="tok-punct">,</span> <span class="tok-key">casing:</span> keep<span class="tok-punct">,</span> <span class="tok-key">fallback:</span> <span class="tok-literal">null</span><span class="tok-punct">,</span> <span class="tok-key">equals:</span> <span class="tok-string">&quot;true&quot;</span><span class="tok-punct">}</span>
+</code></pre>
+<p class="copy-status" role="status"></p>
+</section>
+<section class="snippet window dark" id="panel-run" aria-labelledby="title-run">
+<div class="window-bar">
+<h3 id="title-run">From the unpacked release</h3>
+<button type="button" class="copy" data-copy="code-run" aria-label="Copy From the unpacked release" hidden>Copy</button>
+</div>
+<pre tabindex="0"><code id="code-run"><span class="tok-command">cd</span> examples/typed-stores
+<span class="tok-command">mkdir</span> out
+<span class="tok-command">../../blood-etl</span> run plan.yaml
+<span class="tok-command">cat</span> out/part-0.jsonl</code></pre>
+<p class="copy-status" role="status"></p>
+</section>
+</div>
+</section>
+<section class="band" id="recovery" aria-labelledby="recovery-title">
+<div class="wrap">
+<p class="kicker">Crash recovery</p>
+<h2 id="recovery-title">Run the same command again.</h2>
+<p class="section-lead">Output and rejects are made durable before the input position is recorded. After a crash, the same command continues from the last committed batch.</p>
+<figure class="timeline">
+<figcaption class="timeline-head">
+<span>Illustration of a resumed run</span>
+<span class="timeline-legend" aria-hidden="true">
+<i class="swatch-ok">committed</i>
+<i class="swatch-fail">interrupted</i>
+<i class="swatch-kept">verified skip</i>
+</span>
+</figcaption>
+<div class="attempt">
+<div class="attempt-label">
+<p>First run</p>
+<span>checkpoint at part-1</span>
+</div>
+<ol>
+<li class="done"><strong>part-0</strong><span>synced · committed</span></li>
+<li class="done"><strong>part-1</strong><span>synced · committed</span></li>
+<li class="failed"><strong>part-2</strong><span>killed · discarded</span></li>
+<li><strong>part-3</strong><span>not started</span></li>
+</ol>
+</div>
+<div class="attempt">
+<div class="attempt-label">
+<p>Same command</p>
+<span>resumes after part-1</span>
+</div>
+<ol>
+<li class="kept"><strong>part-0</strong><span>checksum ok · kept</span></li>
+<li class="kept"><strong>part-1</strong><span>checksum ok · kept</span></li>
+<li class="done"><strong>part-2</strong><span>re-run · committed</span></li>
+<li class="done"><strong>part-3</strong><span>synced · committed</span></li>
+</ol>
+</div>
+</figure>
+<ol class="steps-row">
+<li><strong>Write output and rejects</strong><span>Each part is published durably.</span></li>
+<li><strong>Commit checkpoint</strong><span>Only then does the input position advance.</span></li>
+<li><strong>Verify on restart</strong><span>Plan, source file and output checksum must match.</span></li>
+</ol>
+<p>A changed input, a changed plan or changed committed output stops the resume. Nothing is reset or overwritten on its own.</p>
+<p class="note">Tested on v0.1.0-alpha.1: one pipeline over 2 GiB of JSONL was interrupted 30 times and every output file matched the uninterrupted run byte for byte (<a href="https://github.com/VickCG/blood-etl/blob/v0.1.0-alpha.2/docs/recovery.md#release-v010-alpha1">recovery evidence</a>). No committed output was lost in <a href="https://github.com/VickCG/blood-etl/blob/v0.1.0-alpha.2/docs/recovery.md#release-v010-alpha1-1">829 disk-full trials</a>.</p>
+</div>
+</section>
+<section class="band install dark" id="install" tabindex="-1" aria-labelledby="install-title">
+<div class="wrap">
+<p class="kicker">Get started</p>
+<h2 id="install-title">Install Blood ETL</h2>
+<p class="section-lead"><span class="badge">Alpha</span> Linux x86-64-v3 (Intel Haswell, AMD Excavator or newer) with glibc 2.38 or later, such as Ubuntu 24.04 or Debian 13. No compiler needed.</p>
+<div class="install-steps"><section class="snippet window dark" id="panel-install" aria-labelledby="title-install">
+<div class="window-bar">
+<h3 id="title-install">1 · Download, verify and unpack</h3>
+<button type="button" class="copy" data-copy="code-install" aria-label="Copy 1 · Download, verify and unpack" hidden>Copy</button>
+</div>
+<pre tabindex="0"><code id="code-install">version=v0.1.0-alpha.2
+name=blood-etl-$version-linux-x86_64-v3
+base=https://github.com/VickCG/blood-etl/releases/download/$version
+<span class="tok-command">curl</span> <span class="tok-literal">-fsSLO</span> <span class="tok-string">&quot;$base/$name.tar.gz&quot;</span> <span class="tok-punct">&amp;&amp;</span>
+<span class="tok-command">curl</span> <span class="tok-literal">-fsSLO</span> <span class="tok-string">&quot;$base/SHA256SUMS&quot;</span> <span class="tok-punct">&amp;&amp;</span>
+<span class="tok-command">sha256sum</span> <span class="tok-literal">-c</span> SHA256SUMS <span class="tok-punct">&amp;&amp;</span>
+<span class="tok-command">tar</span> <span class="tok-literal">-xzf</span> <span class="tok-string">&quot;$name.tar.gz&quot;</span> <span class="tok-punct">&amp;&amp;</span>
+<span class="tok-command">cd</span> <span class="tok-string">&quot;$name&quot;</span></code></pre>
+<p class="copy-status" role="status"></p>
+</section> <section class="snippet window dark" id="panel-first-run" aria-labelledby="title-first-run">
+<div class="window-bar">
+<h3 id="title-first-run">2 · First run</h3>
+<button type="button" class="copy" data-copy="code-first-run" aria-label="Copy 2 · First run" hidden>Copy</button>
+</div>
+<pre tabindex="0"><code id="code-first-run"><span class="tok-command">cd</span> examples/typed-stores
+<span class="tok-command">mkdir</span> out
+<span class="tok-command">../../blood-etl</span> run plan.yaml
+<span class="tok-command">cat</span> out/part-0.jsonl</code></pre>
+<p class="copy-status" role="status"></p>
+</section></div>
+<p><a href="https://github.com/VickCG/blood-etl/releases/tag/v0.1.0-alpha.2">Release v0.1.0-alpha.2</a></p>
+</div>
+</section>
+</main>
+<footer class="site-footer">
+<div class="wrap">
+<p>Blood ETL is alpha software. Keep your source data and expect plan and checkpoint formats to change.</p>
+<nav aria-label="Project">
+<a href="https://github.com/VickCG/blood-etl/blob/v0.1.0-alpha.2/README.md">Documentation</a>
+<a href="https://github.com/VickCG/blood-etl/releases">Releases</a>
+<a href="https://github.com/VickCG/blood-etl">GitHub</a>
+<a href="https://github.com/VickCG/blood-etl/blob/v0.1.0-alpha.2/LICENSE">Apache-2.0</a>
+<a href="https://github.com/anomalyco/blood">Written in Blood</a>
+</nav>
+</div>
+</footer>
+</body>
+</html>

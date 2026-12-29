@@ -1,0 +1,49 @@
+namespace site
+
+pub fn render_hero(evidence: Evidence) -> html.Html fails { html.Error } {
+    let release = release_url()
+    let tag = RELEASE_TAG.clone()
+    let highlights = render_highlights(summarize(evidence))?
+    let system = render_system()?
+    html.strict"""
+        <div class="hero dark">
+        <section class="wrap" aria-labelledby="hero-title">
+        <p class="eyebrow"><a href="$release">$tag</a> <span>Written in Blood · Alpha</span></p>
+        <h1 id="hero-title">Run local ETL from <span>a single executable.</span></h1>
+        <p class="lead">Bring every source into one pipeline: clean, type and filter it, load it, and pick up from the last committed batch after an interruption.</p>
+        <p class="hero-actions">
+        <a class="button" href="#install">Install for Linux</a>
+        <a class="button secondary" href="#pipeline">See the pipeline</a>
+        </p>
+        $highlights
+        </section>
+        $system
+        </div>
+        """?
+}
+
+fn render_highlights(summary: Summary) -> html.Html fails { html.Error } {
+    let measured = if summary.count == 0 {
+        html.Html.empty()
+    } else {
+        render_measured_highlights(summary)?
+    }
+    html.strict"""
+        <ul class="highlights">
+        $measured
+        <li><a href="#recovery"><strong>30 / 30</strong><span>interrupted runs recovered to identical output, alpha.1 test</span></a></li>
+        </ul>
+        """?
+}
+
+fn render_measured_highlights(summary: Summary) -> html.Html fails { html.Error } {
+    let lowest = html.format_f64(summary.lowest_ratio, 1)
+    let highest = html.format_f64(summary.highest_ratio, 1)
+    let memory = html.format_f64(summary.blood_mib, 0)
+    let low = html.format_f64(summary.duckdb_low_mib, 0)
+    let high = html.format_f64(summary.duckdb_high_mib, 0)
+    html.strict"""
+        <li><a href="#performance"><strong>$lowest–$highest×</strong><span>faster than DuckDB on 1 GB CSV jobs</span></a></li>
+        <li><a href="#performance"><strong>$memory MiB</strong><span>peak memory, where DuckDB used $low–$high MiB</span></a></li>
+        """?
+}

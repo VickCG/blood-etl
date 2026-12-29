@@ -1,10 +1,12 @@
-"""Structural checks for the Blood declarations and block syntax used by src."""
+"""Structural checks for the Blood declarations and block syntax used by src and site/src."""
 from pathlib import Path
 import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 STRING = re.compile(r'r(#*)".*?"\1|"(?:\\.|[^"\\])*"')
+BLOCK_STRING = re.compile(r'"""\n.*?"""', re.DOTALL)
+SOURCE_ROOTS = ("src", "site/src")
 FUNCTION = re.compile(r"^(?:(?:pub|priv)\s+)?fn\s+\w+\s*\(|^test\s+")
 BLOCK = re.compile(r"\b(for|while|loop|if|match|try|catch|else)\b|[{}]")
 LOOPS = {"for", "while", "loop"}
@@ -54,8 +56,13 @@ def check_function(lines, start, end):
     yield from check_blocks(body, start)
 
 
+def blank_block(match):
+    return '""' + "\n" * match[0].count("\n")
+
+
 def check(source):
-    lines = [STRING.sub('""', line) for line in source.splitlines()]
+    masked = BLOCK_STRING.sub(blank_block, source)
+    lines = [STRING.sub('""', line) for line in masked.splitlines()]
     if len(lines) > 400:
         yield 401, "file exceeds 400 lines"
     start = None
@@ -76,7 +83,8 @@ def check(source):
 if __name__ == "__main__":
     errors = [
         f"{path.relative_to(ROOT)}:{number}: {message}"
-        for path in sorted((ROOT / "src").rglob("*.blood"))
+        for root in SOURCE_ROOTS
+        for path in sorted((ROOT / root).rglob("*.blood"))
         for number, message in check(path.read_text(encoding="utf-8"))
     ]
     if errors:

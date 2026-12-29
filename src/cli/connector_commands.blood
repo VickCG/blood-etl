@@ -4,16 +4,17 @@ fn is_connector(command: str) -> bool {
     if command == "pg-export" || command == "pg-load" { return true }
     if command == "sqlite-export" || command == "sqlite-load" { return true }
     if command == "pg-load-columns" || command == "sqlite-load-columns" { return true }
-    command == "parquet"
+    command == "parquet" || command == "docx-export"
 }
 
 fn count_operands(command: str) -> u64 {
-    if command == "sqlite-load-columns" { 3 } else { 2 }
+    if command == "sqlite-load-columns" || command == "docx-export" { 3 } else { 2 }
 }
 
 fn check_operands(arguments: Vec<str>) fails { InvalidConnector } {
     if arguments.len() != count_operands(arguments[0]) + 1 { fail InvalidConnector {} }
-    for index in 1..arguments.len() {
+    let first_checked: u64 = if arguments[0] == "docx-export" { 2 } else { 1 }
+    for index in first_checked..arguments.len() {
         if !is_safe_path(arguments[index]) { fail InvalidConnector {} }
     }
 }
@@ -30,6 +31,11 @@ fn run_connector(arguments: Vec<str>) -> u8
             std.sys.Stdio.eprintln("E_CONNECTOR_CONFIG: check paths, table and source settings")
             EXIT_USAGE
         }
+        DocxRefused { code, table, row } => {
+            std.sys.Stdio.eprintln("$code: table $table row $row")
+            std.sys.Stdio.eprintln(docx_hint(code))
+            EXIT_FAILURE
+        }
         _ => {
             std.sys.Stdio.eprintln("E_CONNECTOR: check client, permissions, schema and state")
             EXIT_FAILURE
@@ -39,12 +45,14 @@ fn run_connector(arguments: Vec<str>) -> u8
 
 fn dispatch_connector(arguments: Vec<str>) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio }
-    fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
+    fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector,
+        DocxRefused } {
     let command = arguments[0].clone()
     let first = arguments[1].clone()
     let second = arguments[2].clone()
 
     if command == "parquet" { return write_parquet(first, second)? }
+    if command == "docx-export" { return export_docx(first, second, arguments[3])? }
     if command == "pg-export" || command == "sqlite-export" {
         return export_rows(command, first, second)?
     }
@@ -63,4 +71,19 @@ fn dispatch_connector(arguments: Vec<str>) -> str
         load_sqlite(first, second, transfer.rows)?
     }
     std.json.encode(transfer)
+}
+
+fn docx_hint(code: str) -> str {
+    match code {
+        "E_DOCX_FILE" => "hint: not a readable .docx file. Save it again as a Word document",
+        "E_DOCX_TOO_LARGE" => "hint: the file, document, row or table is over the size limit",
+        "E_DOCX_EXISTS" => "hint: the output file is already there. Use a new directory",
+        "E_DOCX_NO_TABLE" => "hint: the document has fewer tables than the number asked for",
+        "E_DOCX_HEADER" => "hint: the first row must hold distinct nonempty column names",
+        "E_DOCX_SHAPE" => "hint: every row needs as many cells as the first row",
+        "E_DOCX_MERGED" => "hint: split the merged cells of the table",
+        "E_DOCX_NESTED" => "hint: move the table inside a cell out of this table",
+        "E_DOCX_TRACKED" => "hint: accept or reject the tracked changes, then save",
+        _ => "hint: replace pictures, symbols, equations, list numbers or form fields with text",
+    }
 }

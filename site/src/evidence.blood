@@ -1,0 +1,90 @@
+namespace site
+
+const EVIDENCE_COMMIT: str = "38b5628"
+
+pub struct Method {
+    build: str
+    baseline: str
+    limits: str
+    machine: str
+    repetitions: u64
+    statistic: str
+    url: str
+    notes: Vec<str>
+}
+
+pub struct Comparison {
+    job: str
+    input: str
+    blood_seconds: f64
+    duckdb_seconds: f64
+    blood_mib: f64
+    duckdb_mib: f64
+    has_matching_outputs: bool
+}
+
+pub struct Evidence {
+    method: Method
+    comparisons: Vec<Comparison>
+}
+
+pub fn published_evidence() -> Evidence {
+    Evidence { method: baseline_method(), comparisons: baseline_comparisons() }
+}
+
+fn baseline_method() -> Method {
+    Method {
+        build: "blood-etl built from the v0.1.0-alpha.2 source with Blood 0.0.25",
+        baseline: "DuckDB 1.4.3, threads=1, memory_limit 384MB",
+        limits: "One CPU, 512 MiB, no swap",
+        machine: "Ubuntu 24.04 x86-64 VM with 2 vCPUs and 3 GB, on a laptop running other work",
+        repetitions: 5,
+        statistic: "Median",
+        url: "$REPOSITORY_URL/blob/$EVIDENCE_COMMIT/docs/benchmarks.md#baseline-against-duckdb-2026-12-29",
+        notes: [
+            "On 100 MB inputs the clean and filter job was a tie: 1.78 s against 1.76 s.",
+            "An earlier build on a different workload took 2 to 5 times as long as DuckDB.",
+            "Blood syncs each part and its checkpoint. DuckDB was not asked to sync.",
+            "Times on this machine varied up to twofold between cold runs.",
+        ],
+    }
+}
+
+fn baseline_comparisons() -> Vec<Comparison> {
+    [
+        Comparison {
+            job: "Full export", input: "1 GB CSV, warm cache",
+            blood_seconds: 5.21, duckdb_seconds: 11.83,
+            blood_mib: 5.0, duckdb_mib: 99.0, has_matching_outputs: true,
+        },
+        Comparison {
+            job: "Clean and filter", input: "1 GB CSV, warm cache",
+            blood_seconds: 5.62, duckdb_seconds: 10.74,
+            blood_mib: 5.0, duckdb_mib: 124.0, has_matching_outputs: true,
+        },
+        Comparison {
+            job: "Full export", input: "1 GB CSV, cold cache",
+            blood_seconds: 11.06, duckdb_seconds: 21.0,
+            blood_mib: 5.0, duckdb_mib: 99.0, has_matching_outputs: true,
+        },
+        Comparison {
+            job: "Clean and filter", input: "1 GB CSV, cold cache",
+            blood_seconds: 8.53, duckdb_seconds: 11.98,
+            blood_mib: 5.0, duckdb_mib: 125.0, has_matching_outputs: true,
+        },
+    ]
+}
+
+pub fn is_documented(method: Method) -> bool {
+    let has_setup = !method.build.is_empty() && !method.baseline.is_empty()
+        && !method.limits.is_empty() && !method.machine.is_empty()
+    let has_statistic = !method.statistic.is_empty() && method.repetitions > 0
+    has_setup && has_statistic && method.url.starts_with("https://")
+}
+
+pub fn is_complete(comparison: Comparison) -> bool {
+    let has_names = !comparison.job.is_empty() && !comparison.input.is_empty()
+    let has_times = comparison.blood_seconds > 0.0 && comparison.duckdb_seconds > 0.0
+    let has_memory = comparison.blood_mib > 0.0 && comparison.duckdb_mib > 0.0
+    has_names && has_times && has_memory && comparison.has_matching_outputs
+}

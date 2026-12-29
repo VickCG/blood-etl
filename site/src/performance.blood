@@ -1,0 +1,217 @@
+namespace site
+
+struct Bar {
+    name: str
+    class: str
+    value: f64
+    largest: f64
+    label: str
+}
+
+pub fn render_performance(evidence: Evidence) -> html.Html fails { html.Error } {
+    let summary = summarize(evidence)
+    if summary.count == 0 { return html.Html.empty() }
+    let speed = render_speed_chart(evidence.comparisons, summary)?
+    let memory = render_memory_chart(evidence.comparisons, summary)?
+    let method = render_method(evidence.method)?
+    let table = render_table(evidence.comparisons)?
+    let lowest = html.format_f64(summary.lowest_ratio, 1)
+    let highest = html.format_f64(summary.highest_ratio, 1)
+    html.strict"""
+        <section class="section wrap" id="performance" aria-labelledby="performance-title">
+        <p class="kicker">Benchmark against DuckDB</p>
+        <h2 id="performance-title">$lowest to $highest times faster on 1 GB CSV jobs.</h2>
+        <p class="section-lead">Same input, same limits, every output record checked. The memory difference is the larger one.</p>
+        <p class="legend"><span class="key blood">Blood ETL</span><span class="key duckdb">DuckDB</span></p>
+        <div class="charts">$speed $memory</div>
+        $method
+        $table
+        </section>
+        """?
+}
+
+fn render_speed_chart(comparisons: Vec<Comparison>, summary: Summary) -> html.Html
+    fails { html.Error } {
+    let rows = ""
+    for comparison in comparisons {
+        if is_complete(comparison) {
+            rows.push(render_speed_row(comparison, summary.longest_seconds)?.as_str())
+        }
+    }
+    let groups = html.Html.raw_trusted(rows)
+    html.strict"""
+        <figure class="chart">
+        <figcaption><strong>Wall time</strong><span>seconds, shorter is better</span></figcaption>
+        $groups
+        </figure>
+        """?
+}
+
+fn render_speed_row(comparison: Comparison, longest: f64) -> html.Html fails { html.Error } {
+    let blood = render_bar(Bar {
+        name: "Blood ETL", class: "blood", value: comparison.blood_seconds, largest: longest,
+        label: "${html.format_f64(comparison.blood_seconds, 2)} s",
+    })?
+    let duckdb = render_bar(Bar {
+        name: "DuckDB", class: "duckdb", value: comparison.duckdb_seconds, largest: longest,
+        label: "${html.format_f64(comparison.duckdb_seconds, 2)} s",
+    })?
+    let job = comparison.job.clone()
+    let input = comparison.input.clone()
+    let verdict = describe_ratio(comparison.duckdb_seconds / comparison.blood_seconds)
+    html.strict"""
+        <div class="group">
+        <p class="group-title"><strong>$job</strong><span>$input</span><em>$verdict</em></p>
+        $blood
+        $duckdb
+        </div>
+        """?
+}
+
+fn describe_ratio(ratio: f64) -> str {
+    if ratio >= 1.05 { return "${html.format_f64(ratio, 1)}× faster" }
+    if ratio <= 0.95 { return "${html.format_f64(1.0 / ratio, 1)}× slower" }
+    "about the same"
+}
+
+fn render_bar(bar: Bar) -> html.Html fails { html.Error } {
+    let width = html.Css.Value.percent((bar.value * 100.0 / bar.largest).to_f32())
+    let style = html.Style.new().set("width", width)
+    let name = bar.name.clone()
+    let class = bar.class.clone()
+    let label = bar.label.clone()
+    html.strict"""
+        <div class="bar-row $class">
+        <span class="bar-name">$name</span>
+        <span class="bar-track"><i style="$style"></i></span>
+        <span class="bar-value">$label</span>
+        </div>
+        """?
+}
+
+fn render_memory_chart(comparisons: Vec<Comparison>, summary: Summary) -> html.Html
+    fails { html.Error } {
+    let rows = ""
+    for comparison in comparisons {
+        if is_complete(comparison) {
+            rows.push(render_memory_row(comparison, summary.duckdb_high_mib)?.as_str())
+        }
+    }
+    let groups = html.Html.raw_trusted(rows)
+    html.strict"""
+        <figure class="chart">
+        <figcaption><strong>Peak process memory</strong><span>MiB, shorter is better</span></figcaption>
+        $groups
+        </figure>
+        """?
+}
+
+fn render_memory_row(comparison: Comparison, largest: f64) -> html.Html fails { html.Error } {
+    let blood = render_bar(Bar {
+        name: "Blood ETL", class: "blood", value: comparison.blood_mib, largest,
+        label: "${html.format_f64(comparison.blood_mib, 0)} MiB",
+    })?
+    let duckdb = render_bar(Bar {
+        name: "DuckDB", class: "duckdb", value: comparison.duckdb_mib, largest,
+        label: "${html.format_f64(comparison.duckdb_mib, 0)} MiB",
+    })?
+    let job = comparison.job.clone()
+    let input = comparison.input.clone()
+    let times = html.format_f64(comparison.duckdb_mib / comparison.blood_mib, 0)
+    html.strict"""
+        <div class="group">
+        <p class="group-title"><strong>$job</strong><span>$input</span><em>$times× less</em></p>
+        $blood
+        $duckdb
+        </div>
+        """?
+}
+
+fn render_method(method: Method) -> html.Html fails { html.Error } {
+    let build = method.build.clone()
+    let baseline = method.baseline.clone()
+    let limits = method.limits.clone()
+    let machine = method.machine.clone()
+    let statistic = "${method.statistic} of ${method.repetitions} runs, tool order rotated"
+    let url = method.url.clone()
+    let notes = render_notes(method.notes)?
+    html.strict"""
+        <div class="method">
+        <div>
+        <h3>How it was measured</h3>
+        <dl>
+        <dt>Build</dt><dd>$build</dd>
+        <dt>Compared with</dt><dd>$baseline</dd>
+        <dt>Limits</dt><dd>$limits</dd>
+        <dt>Machine</dt><dd>$machine</dd>
+        <dt>Statistic</dt><dd>$statistic</dd>
+        </dl>
+        <p><a href="$url">Full tables and raw reports</a></p>
+        </div>
+        <div>
+        <h3>Read before quoting</h3>
+        <ul>$notes</ul>
+        </div>
+        </div>
+        """?
+}
+
+fn render_notes(notes: Vec<str>) -> html.Html fails { html.Error } {
+    let items = ""
+    for note in notes {
+        let text = note.clone()
+        items.push(html.strict"<li>$text</li>"?.as_str())
+    }
+    html.Html.raw_trusted(items)
+}
+
+fn render_table(comparisons: Vec<Comparison>) -> html.Html fails { html.Error } {
+    let rows = ""
+    for comparison in comparisons {
+        if is_complete(comparison) {
+            rows.push(render_table_row(comparison)?.as_str())
+        }
+    }
+    let body = html.Html.raw_trusted(rows)
+    html.strict"""
+        <details class="data-table">
+        <summary>View the numbers as a table</summary>
+        <div class="table-scroll" tabindex="0">
+        <table>
+        <thead><tr><th scope="col">Job</th><th scope="col">Blood s</th><th scope="col">DuckDB s</th><th scope="col">Blood MiB</th><th scope="col">DuckDB MiB</th></tr></thead>
+        <tbody>$body</tbody>
+        </table>
+        </div>
+        </details>
+        """?
+}
+
+fn render_table_row(comparison: Comparison) -> html.Html fails { html.Error } {
+    let name = "${comparison.job}, ${comparison.input}"
+    let blood_seconds = html.format_f64(comparison.blood_seconds, 2)
+    let duckdb_seconds = html.format_f64(comparison.duckdb_seconds, 2)
+    let blood_mib = html.format_f64(comparison.blood_mib, 0)
+    let duckdb_mib = html.format_f64(comparison.duckdb_mib, 0)
+    html.strict"""
+        <tr><th scope="row">$name</th><td>$blood_seconds</td><td>$duckdb_seconds</td><td>$blood_mib</td><td>$duckdb_mib</td></tr>
+        """?
+}
+
+test "omits the section and its link without verified evidence" {
+    let unverified = published_evidence()
+    unverified.method.url = "http://example.com"
+    assert render_performance(unverified)?.is_empty()
+    let page = render_page(Evidence { method: unverified.method, comparisons: [] })?
+    assert !page.as_str().contains("id=\"performance\"")
+    assert !page.as_str().contains("href=\"#performance\"")
+}
+
+test "renders verified evidence with its method and escapes text" {
+    let evidence = published_evidence()
+    evidence.method.notes = ["<b>fixture & note</b>"]
+    let page = render_page(evidence)?
+    assert page.as_str().contains("href=\"#performance\"")
+    assert page.as_str().contains("1.4 to 2.3 times faster")
+    assert page.as_str().contains("2.3× faster")
+    assert page.as_str().contains("&lt;b&gt;fixture &amp; note&lt;/b&gt;")
+}

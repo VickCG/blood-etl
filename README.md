@@ -1,17 +1,25 @@
-# blood-etl
+# Blood ETL
 
-A local ETL command line tool with bounded memory, typed transformations and resumable pipelines. It moves CSV and JSONL data into files, SQLite and PostgreSQL from a single executable, written in [Blood](https://github.com/anomalyco/blood).
+**Stream large files into JSONL, SQLite or PostgreSQL. If an import stops, run the same command to resume.**
 
 [![CI](https://github.com/VickCG/blood-etl/actions/workflows/ci.yml/badge.svg)](https://github.com/VickCG/blood-etl/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/VickCG/blood-etl?include_prereleases)](https://github.com/VickCG/blood-etl/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-**Status: alpha.** Use it to evaluate, keep your source data and expect plan and checkpoint formats to change.
+Describe the import in YAML and run it from your terminal, a scheduled job or a backend worker. Blood ETL reads CSV and JSONL in bounded batches, converts values, filters rows and records rejected rows separately. File pipelines and SQLite run from one Linux executable.
 
-**2 GiB of JSONL · 6.75 MiB peak RSS · 30 successful resumes.** In the [alpha.1 recovery test](docs/recovery.md#release-v010-alpha1), we interrupted one pipeline 30 times. After the final restart, every output file matched the uninterrupted run byte for byte.
+[Install](#install) · [Try a pipeline](#first-pipeline) · [See the orders example](#from-orders-to-paid-sales) · [Benchmarks](#performance) · [Recovery](#checkpoints-and-recovery)
 
-**Faster in alpha.2**
-In the [1 GB benchmark](#performance), the build that alpha.2 is made from processed **1 GB of CSV in 4.65–4.67 seconds** on a one-CPU quota. It trimmed, cast, uppercased and filtered rows, then wrote the matches as JSONL. Peak process memory stayed **below 5 MiB** on both runners.
+| What we tested | Result |
+| --- | --- |
+| [Convert 4 GB of CSV to 5.62 GB of JSONL](#performance) | **20 million rows in 37.42 s** with **4.88 MiB peak RSS** on a one-CPU quota |
+| [Select 3 of 100 CSV columns and filter rows](#performance) | **0.57 s** vs **2.68 s** for DuckDB 1.4.3 on 142 MB of warm-cache input |
+| [Interrupt a 2 GiB JSONL pipeline 30 times](docs/recovery.md#release-v010-alpha1) | **Byte-for-byte identical output** to the uninterrupted run |
+
+The CSV measurements use a development build. The recovery test used alpha.1. [Alpha.2 results](#alpha-2-benchmarks) cover the downloadable release.
+
+> [!NOTE]
+> Blood ETL is in alpha. Keep your source data and back up checkpoints before upgrading. Plan and checkpoint formats may change.
 
 ## Install
 
@@ -30,18 +38,19 @@ cd "$name"
 
 ## First pipeline
 
-[The quickstart](docs/quickstart.md) walks through choosing columns, checking a plan, finding rejected rows and resuming. From the directory of the unpacked archive, or from a checkout with the executable at its root:
+Try the example included in the alpha.2 archive. The [stores plan](examples/typed-stores/plan.yaml) reads two stores, drops the inactive one, cleans the name and converts text into a number and a boolean.
+
+From the unpacked directory, run the following commands.
 
 ```sh
 cd examples/typed-stores
 mkdir out
+../../blood-etl validate plan.yaml
 ../../blood-etl run plan.yaml
 cat out/part-0.jsonl
 ```
 
-## Example input and output
-
-The input, `stores.csv`:
+The [input CSV](examples/typed-stores/stores.csv) has two rows.
 
 ```csv
 active,price,name
@@ -49,13 +58,40 @@ true,1.25, abc
 false,0,xyz
 ```
 
-The name `abc` is padded with a space on both sides. [The plan](examples/typed-stores/plan.yaml) selects and renames three columns, trims them, casts price to a number and active to a boolean, upper-cases the store name and keeps active rows. The output is one row:
+The output has one typed JSON record.
 
 ```json
 {"store":"ABC","price":1.25,"active":true}
 ```
 
-The run prints a summary with `"rows":2,"filtered":1`. Running the same command again checks the committed output and changes nothing. Keep the plan, the input and `out` together: a changed plan or input is refused.
+**Try running it twice.** The first run reports `"rows":2` and `"filtered":1`. Run the same command again to verify the committed output. The file still contains one record.
+
+```sh
+../../blood-etl run plan.yaml
+../../blood-etl inspect out
+```
+
+## From orders to paid sales
+
+Suppose a store sends an [eight-column export](examples/wide-selection/orders.csv). Your reporting job needs paid orders, country codes and exact decimal totals. Customer names, email addresses and free-text notes can stay out of the output.
+
+The [orders plan](examples/wide-selection/plan.yaml) keeps four fields, renames `order_id`, uppercases country codes and filters on `status`. Three input orders become two JSONL records.
+
+```jsonl
+{"order":"1001","country":"NO","total":249.50,"status":"paid"}
+{"order":"1003","country":"VN","total":1000.00,"status":"paid"}
+```
+
+Use the [development quickstart](docs/quickstart.md) to preview these records before writing files. Wide CSV selection, preview, progress reporting, monthly refresh and Word table extraction require a [source build](#build-from-source) of this branch.
+
+### Put the import to work
+
+| Job | How Blood ETL handles it |
+| --- | --- |
+| Load an application database | A [version 3 plan](docs/unified-pipeline.md) transforms a file and upserts rows into SQLite or PostgreSQL. Each part commits separately. Earlier parts remain visible if a later part fails. |
+| Handle bad records | [Typed pipelines](docs/typed-pipelines.md) write row numbers and error codes to reject files without copying the original values. Exit code `3` tells a worker the job finished with rejects. |
+| Add another month of data | [Refresh](docs/refresh.md) verifies immutable files and committed output, then transforms only the new files. It still reads the history to check for changes. |
+| Track a long-running export | Capture the JSON summary on stdout. With `--progress`, stderr shows bytes processed and bytes committed so a script can distinguish work in flight from saved progress. |
 
 ## Transformations
 
@@ -78,29 +114,35 @@ Null, empty string, zero and a missing field stay distinct. See [typed pipelines
 | SQLite | nothing, it is built in | `sqlite-load`, `sqlite-load-columns`, `sqlite-export` |
 | PostgreSQL | `psql` (tested with 16) | `pg-load`, `pg-load-columns`, `pg-export` |
 | Parquet | DuckDB CLI (tested with 1.4.3) | `parquet` |
+| Tables in Word `.docx` files, in the development build | nothing, it is built in | `docx-export` |
 
 A [version 3 plan](docs/unified-pipeline.md) runs one CSV or JSONL file into a PostgreSQL or SQLite table with a single `run` command. Limits and recovery are described in [connectors](docs/connectors.md).
 
 ## Commands
 
+The table covers this branch. Commands marked **dev** are newer than alpha.2.
+
 | Command | Action |
 | --- | --- |
 | `validate PLAN` | Check a plan without running it |
-| `preview PLAN` | Print a bounded sample of the output without writing anything |
-| `run PLAN` | Run or resume a pipeline or a job that loads a table. `--progress` reports on standard error |
-| `refresh PLAN` | [Add new monthly files](docs/refresh.md) to an export without redoing the old ones |
+| `preview PLAN` **dev** | Print a bounded sample of the output without writing anything |
+| `run PLAN` | Run or resume a pipeline or a job that loads a table. `--progress` **(dev)** reports on standard error |
+| `refresh PLAN` **dev** | [Add new monthly files](docs/refresh.md) to an export without redoing the old ones |
 | `inspect DIR` | Show the checkpoint of an output directory |
 | `run INPUT.jsonl DIR` | Run the [legacy fixed-schema runner](docs/legacy-runner.md) |
 | `sqlite-load FILE DB`, `sqlite-export DB DIR` | Transfer to and from SQLite |
 | `pg-load FILE TABLE`, `pg-export TABLE DIR` | Transfer to and from PostgreSQL |
 | `pg-load-columns FILE TABLE`, `sqlite-load-columns FILE DB TABLE` | Load JSONL into [table columns](docs/connectors.md#table-columns) |
 | `parquet FILE DIR` | Convert a JSONL file to Parquet |
+| `docx-export FILE DIR TABLE` **dev** | [Export a table of a Word document](docs/connectors.md#word-documents) to JSONL |
 
 Exit codes: 0 success, 1 run failure, 2 invalid usage or plan, 3 completed with rejected rows.
 
 ## Checkpoints and recovery
 
-A run publishes each output part and its rejects durably before it records the input position. After a crash, run the same command again. Resume checks the plan, the source file and the checksum of committed output, and refuses on any mismatch. It never resets or overwrites a directory on its own.
+**How much work does a restart repeat?** In a [1.5 million-row CSV test](docs/recovery.md#restart-cost-of-a-column-selection), we stopped the process just before the last of seven parts. On restart, Blood ETL verified the six committed parts and reread only **6 MB of the 811.5 MB input**. The amount of work depends on where the job stops and how much output it must verify.
+
+A file pipeline publishes each output part and its rejects durably before it records the input position. After a crash, run the same command again. Resume checks the plan, the source file and the checksum of committed output, and refuses on any mismatch. It never resets or overwrites a directory on its own.
 
 The alpha.1 build also passed [829 disk-full trials](docs/recovery.md#release-v010-alpha1-1) across eight commands. Each trial checked that committed output survived and that retrying after freeing space produced the expected result.
 
@@ -113,6 +155,26 @@ The alpha.1 build also passed [829 disk-full trials](docs/recovery.md#release-v0
 
 ## Performance
 
+### Development build · CSV and JSONL
+
+In a [single 4 GB CSV run](experiments/baseline/final-memory-and-connector-probes.txt), Blood ETL processed all 20 million rows and wrote 335 output parts. Peak process RSS was 4,992 KiB (4.88 MiB). RSS excludes the filesystem cache.
+
+For a head-to-head comparison, we ran five synthetic workloads against DuckDB 1.4.3. **All 30 runs matched the expected output.** Each time below is the median of three warm-cache runs. Input sizes are rounded to the nearest MB.
+
+| Workload | Input | Blood ETL | DuckDB |
+| --- | ---: | ---: | ---: |
+| CSV · select 3 of 100 columns and filter on the middle column | 142 MB | **0.57 s** | 2.68 s |
+| CSV · write all fields to JSONL | 200 MB | **0.99 s** | 2.95 s |
+| CSV · trim, cast, change case and keep half the rows | 200 MB | **0.94 s** | 2.55 s |
+| CSV · keep 1 in 1,000 rows | 183 MB | 0.67 s | 0.77 s |
+| JSONL · skip a large escaped string | 233 MB | 2.65 s | **1.05 s** |
+
+Blood ETL was **4.7× faster** on wide CSV. DuckDB was **2.5× faster** on escaped JSONL. The 1-in-1,000 filter was too close to call. On the wide CSV job, peak RSS was **5.25 MiB** for Blood ETL and **90.5 MiB** for DuckDB.
+
+Both tools ran on the same Ubuntu VM with a one-CPU quota, 512 MiB of memory and no swap. Host load varied. Blood ETL synced parts and checkpoints during each run. DuckDB was not asked to sync. See the [run ranges and setup](docs/benchmarks.md#the-build-with-column-selection-2026-12-29) and [raw timings, SQL and memory measurements](experiments/baseline/final-200-warm.json).
+
+### Alpha 2 benchmarks
+
 The [1 GB benchmark](https://github.com/VickCG/blood-etl/actions/runs/52444970690) compared the SIMD build with the previous `dev` build on the same runners. The combined transformation ran **3.0× faster on AMD** and **3.6× faster on Intel**.
 
 | CSV workload | AMD EPYC 9V45 | Intel Xeon 6973P-C |
@@ -124,7 +186,7 @@ The [1 GB benchmark](https://github.com/VickCG/blood-etl/actions/runs/5244497069
 
 The [suite](benchmarks/suite_benchmark.py) measured input bytes per second using the median elapsed time of five runs on synthetic data. Both runners used Blood 0.0.25, a one-CPU quota, 512 MiB of memory and no swap. Every output passed its digest check. Peak RSS measures process memory and excludes the filesystem cache.
 
-Against DuckDB 1.4.3 under one CPU and 512 MiB, the alpha.2 build was [1.4–2.3 times faster on two 1 GB CSV jobs](docs/benchmarks.md#baseline-against-duckdb-2026-12-29) in a virtual machine and used about 5 MiB against 100–125 MiB. This is not general: an [earlier build on another workload](docs/benchmarks.md) took 2–5 times as long as DuckDB, and the unreleased build is [2.5 times slower on JSONL with large escaped strings](docs/benchmarks.md#the-build-with-column-selection-2026-12-29).
+In a [separate 1 GB comparison](docs/benchmarks.md#baseline-against-duckdb-2026-12-29), alpha.2 finished two CSV workloads **1.4–2.3× faster** than DuckDB 1.4.3 across cold and warm caches. Peak process RSS was about 5 MiB versus 99–125 MiB. These runs used a different host from the GitHub runners above.
 
 ## Limitations
 
@@ -138,7 +200,7 @@ Against DuckDB 1.4.3 under one CPU and 512 MiB, the alpha.2 build was [1.4–2.3
 
 ## Build from source
 
-Needs [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Clang 16 or later on Linux x86-64.
+Blood ETL is written in [Blood](https://github.com/anomalyco/blood). Building it requires [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Clang 16 or later on Linux x86-64.
 
 ```sh
 blood pkg fetch
@@ -157,6 +219,7 @@ examples/     Runnable plans and input files
 docs/         Contracts, connectors, recovery and the engineering guide
 experiments/  Raw benchmark and recovery results
 scripts/      Repository checks and release packaging
+site/         Landing page, a separate Blood package
 ```
 
 ## Contributing and license

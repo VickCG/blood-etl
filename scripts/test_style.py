@@ -16,6 +16,16 @@ class BloodStyleTest(unittest.TestCase):
 }'''
         self.assertEqual([], list(check(source)))
 
+    def test_reads_block_strings_as_text(self):
+        source = '''fn render() {
+    html.strict"""
+        <a href="https://example.com">if { for { { {</a>
+        """?
+}'''
+        self.assertEqual([], list(check(source)))
+        long = 'fn render() {\n    html"""\n' + "<p></p>\n" * 48 + '"""\n}'
+        self.assertIn((1, "function exceeds 50 lines"), list(check(long)))
+
     def test_checks_limits(self):
         cases = [
             ("fn read(one: str, two: str, three: str, four: str) {}", "more than three parameters"),

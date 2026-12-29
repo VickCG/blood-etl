@@ -5,3 +5,9 @@ pub struct ConnectorFailure {}
 
 @derive(Copy)
 pub struct InvalidConnector {}
+
+pub struct DocxRefused {
+    pub code: str
+    pub table: u64
+    pub row: u64
+}

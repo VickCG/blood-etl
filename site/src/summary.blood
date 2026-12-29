@@ -1,0 +1,53 @@
+namespace site
+
+@derive(Copy)
+pub struct Summary {
+    count: u64
+    lowest_ratio: f64
+    highest_ratio: f64
+    blood_mib: f64
+    duckdb_low_mib: f64
+    duckdb_high_mib: f64
+    longest_seconds: f64
+}
+
+pub fn summarize(evidence: Evidence) -> Summary {
+    let summary = Summary {
+        count: 0, lowest_ratio: 0.0, highest_ratio: 0.0, blood_mib: 0.0,
+        duckdb_low_mib: 0.0, duckdb_high_mib: 0.0, longest_seconds: 0.0,
+    }
+    if !is_documented(evidence.method) { return summary }
+    for comparison in evidence.comparisons {
+        if is_complete(comparison) {
+            add_comparison(comparison, mut summary)
+        }
+    }
+    summary
+}
+
+fn add_comparison(comparison: Comparison, mut summary: Summary) {
+    let ratio = comparison.duckdb_seconds / comparison.blood_seconds
+    if summary.count == 0 {
+        summary.lowest_ratio = ratio
+        summary.duckdb_low_mib = comparison.duckdb_mib
+    }
+    summary.count += 1
+    summary.lowest_ratio = std.num.min(summary.lowest_ratio, ratio)
+    summary.highest_ratio = std.num.max(summary.highest_ratio, ratio)
+    summary.blood_mib = std.num.max(summary.blood_mib, comparison.blood_mib)
+    summary.duckdb_low_mib = std.num.min(summary.duckdb_low_mib, comparison.duckdb_mib)
+    summary.duckdb_high_mib = std.num.max(summary.duckdb_high_mib, comparison.duckdb_mib)
+    let slower = std.num.max(comparison.blood_seconds, comparison.duckdb_seconds)
+    summary.longest_seconds = std.num.max(summary.longest_seconds, slower)
+}
+
+test "summarizes only complete comparisons of a documented method" {
+    let evidence = published_evidence()
+    let summary = summarize(evidence)
+    assert summary.count == 4
+    assert html.format_f64(summary.lowest_ratio, 1) == "1.4"
+    assert html.format_f64(summary.highest_ratio, 1) == "2.3"
+    assert summary.duckdb_low_mib == 99.0 && summary.duckdb_high_mib == 125.0
+    evidence.method.url = ""
+    assert summarize(evidence).count == 0
+}

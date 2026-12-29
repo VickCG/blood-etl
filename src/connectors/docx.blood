@@ -1,0 +1,150 @@
+namespace etl
+
+const MAX_DOCX_BYTES: u64 = 16_777_216
+const MAX_DOCX_XML_BYTES: u64 = 67_108_864
+const DOCX_PART: str = "word/document.xml"
+const DOCX_STYLES_PART: str = "word/styles.xml"
+const DOCX_FLUSH_BYTES: u64 = 262_144
+const DOCX_FILE_MODE: u32 = 438
+const MAX_TABLE_DIGITS: u64 = 6
+
+pub struct DocxParts {
+    pub body: Vec<u8>
+    pub styles: Vec<u8>
+}
+
+@derive(std.Json, Copy)
+pub struct DocxExport {
+    pub table: u64
+    pub tables: u64
+    pub columns: u64
+    pub rows: u64
+}
+
+fn export_docx(source: str, directory: str, number: str) -> str
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, InvalidConnector, DocxRefused } {
+    let wanted = parse_table_number(number)?
+    let lock = std.sys.Fs.open(directory, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+    let target = "$directory/table-$wanted.jsonl"
+    if std.sys.Fs.exists(target)? { fail DocxRefused { code: "E_DOCX_EXISTS", table: wanted, row: 0 } }
+
+    let parts = read_docx_parts(source, wanted)?
+    let output = std.sys.AtomicFile.create(target, DOCX_FILE_MODE)?
+    let (filled, summary) = fill_or_discard(parts, wanted, move output)?
+    std.sys.AtomicFile.commit_durable(move filled, .Stable)?
+    std.json.encode(summary)
+}
+
+fn fill_or_discard(parts: DocxParts, wanted: u64, move output: std.sys.AtomicFile)
+    -> (std.sys.AtomicFile, DocxExport)
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, DocxRefused } {
+    errdefer std.sys.AtomicFile.abort(move output)
+    let summary = write_table(parts, wanted, output)?
+    (output, summary)
+}
+
+fn parse_table_number(number: str) -> u64 fails { InvalidConnector } {
+    if number.len() == 0 || number.len() > MAX_TABLE_DIGITS { fail InvalidConnector {} }
+    let wanted: u64 = 0
+    for index in 0..number.len() {
+        let byte = number.byte(index)
+        if byte < '0' || byte > '9' { fail InvalidConnector {} }
+        wanted = wanted * 10 + (byte - '0').to_u64()
+    }
+    if wanted == 0 { fail InvalidConnector {} }
+    wanted
+}
+
+fn read_docx_parts(source: str, wanted: u64) -> DocxParts
+    needs { std.sys.Fs } fails { std.sys.IoError, DocxRefused } {
+    let file = std.sys.Fs.open(source, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move file)
+    let metadata = std.sys.Fs.stat_fd(file)?
+    if !(metadata.kind is .File) { fail DocxRefused { code: "E_DOCX_FILE", table: wanted, row: 0 } }
+    if metadata.len > MAX_DOCX_BYTES {
+        fail DocxRefused { code: "E_DOCX_TOO_LARGE", table: wanted, row: 0 }
+    }
+
+    let data = std.bytes.Bytes.new()
+    let chunk = std.bytes.Bytes.new()
+    while std.sys.Fs.read_at(file, data.len(), READ_CHUNK_BYTES, mut chunk)? > 0 {
+        if data.len() + chunk.len() > MAX_DOCX_BYTES { break }
+        data.push_bytes(chunk.view_of())
+        chunk.clear()
+    }
+    if data.len() != metadata.len { fail DocxRefused { code: "E_DOCX_FILE", table: wanted, row: 0 } }
+    unpack_parts(data.view_of(), wanted)?
+}
+
+fn unpack_parts(archive_bytes: [u8], wanted: u64) -> DocxParts fails { DocxRefused } {
+    let options = zip.Options {
+        max_archive_bytes: MAX_DOCX_BYTES,
+        max_entry_bytes: MAX_DOCX_XML_BYTES,
+        max_inflate_bytes: MAX_DOCX_XML_BYTES
+    }
+    try {
+        let archive = zip.Archive.from_bytes_with(archive_bytes, options)?
+        let has_styles = zip.Archive.find(archive, DOCX_STYLES_PART).is_some()
+        let styles = if has_styles { archive.bytes(DOCX_STYLES_PART, options)? } else { [] }
+        DocxParts { body: archive.bytes(DOCX_PART, options)?, styles: styles }
+    } catch {
+        _ => { fail DocxRefused { code: "E_DOCX_FILE", table: wanted, row: 0 } }
+    }
+}
+
+fn write_table(parts: DocxParts, wanted: u64, output: std.sys.AtomicFile) -> DocxExport
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, DocxRefused } {
+    let cursor = new_xml_cursor()
+    let scan = new_table_scan(wanted)
+    if !parts.styles.is_empty() { scan.styles = read_style_rules(parts.styles.view_of(), wanted)? }
+    let headers: Vec<str> = []
+    let buffer = std.bytes.Bytes.new()
+    let rows: u64 = 0
+
+    while next_table_row(parts.body.view_of(), mut cursor, mut scan)? {
+        if scan.row == 1 {
+            headers = read_headers(scan)?
+            continue
+        }
+        append_row(headers, scan, mut buffer)?
+        rows += 1
+        if buffer.len() < DOCX_FLUSH_BYTES { continue }
+        std.sys.AtomicFile.write_all(output, buffer.view_of())?
+        buffer.clear()
+    }
+    require_table(scan)?
+    std.sys.AtomicFile.write_all(output, buffer.view_of())?
+    DocxExport { table: wanted, tables: scan.tables, columns: headers.len(), rows: rows }
+}
+
+fn require_table(scan: TableScan) fails { DocxRefused } {
+    if scan.tables < scan.wanted { fail refuse_table(scan, "E_DOCX_NO_TABLE") }
+    if scan.row == 0 { fail refuse_table(scan, "E_DOCX_HEADER") }
+}
+
+fn read_headers(scan: TableScan) -> Vec<str> fails { DocxRefused } {
+    let seen: Map<str, u64> = std.Map.new()
+    for index in 0..scan.cells.len() {
+        let name = scan.cells[index].clone()
+        if name == "" || seen.contains_str(name) { fail refuse_table(scan, "E_DOCX_HEADER") }
+        seen.put(name, index)
+    }
+    scan.cells.clone()
+}
+
+fn append_row(headers: Vec<str>, scan: TableScan, mut buffer: std.bytes.Bytes)
+    fails { DocxRefused } {
+    if scan.cells.len() != headers.len() { fail refuse_table(scan, "E_DOCX_SHAPE") }
+    let start = buffer.len()
+    for index in 0..headers.len() {
+        buffer.push_str(if index == 0 { "{" } else { "," })
+        std.json.push_str(mut buffer, headers[index])
+        buffer.push_str(":")
+        std.json.push_str(mut buffer, scan.cells[index])
+    }
+    buffer.push_str("}\n")
+    if buffer.len() - start > MAX_RECORD_BYTES { fail refuse_table(scan, "E_DOCX_TOO_LARGE") }
+}

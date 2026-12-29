@@ -1,0 +1,67 @@
+namespace site
+
+pub fn render_system() -> html.Html fails { html.Error } {
+    let sources = render_sources()?
+    let engine = render_engine()?
+    let targets = render_targets()?
+    html.strict"""
+        <section class="system wrap" id="system" tabindex="-1" aria-labelledby="system-title">
+        <h2 class="visually-hidden" id="system-title">How data flows through Blood ETL</h2>
+        <div class="diagram">
+        $sources
+        <div class="wire" aria-hidden="true"></div>
+        $engine
+        <div class="wire" aria-hidden="true"></div>
+        $targets
+        </div>
+        <p class="system-note">Database sources are first exported to JSONL with <code>pg-export</code> or <code>sqlite-export</code>. PDF and Word files need your own extraction step, which is not part of Blood ETL.</p>
+        </section>
+        """?
+}
+
+fn render_sources() -> html.Html fails { html.Error } {
+    html.strict"""
+        <div class="column">
+        <h3>Sources</h3>
+        <ul class="nodes">
+        <li><b>CSV</b><span>files</span></li>
+        <li><b>JSONL</b><span>one JSON object a line</span></li>
+        <li><b>PostgreSQL</b><span>table export</span></li>
+        <li><b>SQLite</b><span>etl_rows export</span></li>
+        </ul>
+        <div class="external">
+        <p><b>PDF · DOCX · APIs</b></p>
+        <p>Your extractor writes JSONL</p>
+        </div>
+        </div>
+        """?
+}
+
+fn render_engine() -> html.Html fails { html.Error } {
+    html.strict"""
+        <div class="engine">
+        <h3>Blood ETL <span>one executable</span></h3>
+        <ol>
+        <li><b>Read</b><span>bounded batches, records up to 1 MiB</span></li>
+        <li><b>Clean</b><span>select, rename, trim, typed casts</span></li>
+        <li><b>Filter</b><span>keep matching rows, set aside bad ones</span></li>
+        <li><b>Commit</b><span>sync output, then record the checkpoint</span></li>
+        </ol>
+        <p class="engine-foot"><span>Rejects with row number and code</span><span>Resumes from the checkpoint</span></p>
+        </div>
+        """?
+}
+
+fn render_targets() -> html.Html fails { html.Error } {
+    html.strict"""
+        <div class="column">
+        <h3>Outputs</h3>
+        <ul class="nodes">
+        <li><b>JSONL · CSV</b><span>plain or zstd</span></li>
+        <li><b>PostgreSQL</b><span>table load, needs psql</span></li>
+        <li><b>SQLite</b><span>built in</span></li>
+        <li><b>Parquet</b><span>from JSONL, needs DuckDB CLI</span></li>
+        </ul>
+        </div>
+        """?
+}
