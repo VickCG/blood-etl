@@ -8,7 +8,7 @@
 
 Describe the import in YAML and run it from your terminal, a scheduled job or a backend worker. Blood ETL reads CSV and JSONL in bounded batches, converts values, filters rows and records rejected rows separately. File pipelines and SQLite run from one Linux executable.
 
-[Install](#install) · [Try a pipeline](#first-pipeline) · [See the orders example](#from-orders-to-paid-sales) · [Benchmarks](#performance) · [Recovery](#checkpoints-and-recovery)
+[Architecture](#how-blood-etl-works) · [Install](#install) · [Try a pipeline](#first-pipeline) · [See the orders example](#from-orders-to-paid-sales) · [Benchmarks](#performance) · [Recovery](#checkpoints-and-recovery)
 
 | What we tested | Result |
 | --- | --- |
@@ -20,6 +20,31 @@ The CSV measurements use a development build. The recovery test used alpha.1. [A
 
 > [!NOTE]
 > Blood ETL is in alpha. Keep your source data and back up checkpoints before upgrading. Plan and checkpoint formats may change.
+
+## How Blood ETL works
+
+A YAML plan defines which fields to keep, how to convert them and where to send each record.
+
+```mermaid
+flowchart TB
+    sources["DATA SOURCES<br/>PDF · CSV · JSON · JSONL · Images · DOCX"]
+    sources -->|Prepared CSV or JSONL records| engine
+    engine["BLOOD ETL<br/>Extract · Validate · Transform · Load"]
+    engine --> files["FILES<br/>CSV · JSONL · Parquet"]
+    engine --> db["DATABASES<br/>PostgreSQL · SQLite"]
+    engine -.-> reliability["RELIABILITY<br/>Checkpoints · Recovery · Rejects"]
+
+    classDef input fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
+    classDef primary fill:#991b1b,stroke:#7f1d1d,color:#ffffff
+    classDef target fill:#ecfdf5,stroke:#047857,color:#064e3b
+    classDef support fill:#f8fafc,stroke:#64748b,color:#334155
+    class sources input
+    class engine primary
+    class files,db target
+    class reliability support
+```
+
+**Recovery follows the data.** Blood ETL saves the file position only after the output and rejects are durable. [Database loads](docs/unified-pipeline.md) stage JSONL parts and commit each part separately. [Parquet export](docs/connectors.md) runs as a separate command on JSONL.
 
 ## Install
 
@@ -107,6 +132,8 @@ Use the [development quickstart](docs/quickstart.md) to preview these records be
 Null, empty string, zero and a missing field stay distinct. See [typed pipelines](docs/typed-pipelines.md) and [string pipelines](docs/pipelines.md).
 
 ## Connectors
+
+For document imports, extract fields from PDFs, images or Word documents with an external tool and save the records as CSV or JSONL. For JSON arrays, write one object per line.
 
 | Target or source | Needs on PATH | Commands |
 | --- | --- | --- |
