@@ -8,9 +8,10 @@ A local ETL command line tool with bounded memory, typed transformations and res
 
 **Status: alpha.** Use it to evaluate, keep your source data and expect plan and checkpoint formats to change.
 
-- **What it solves:** cleaning and moving a large local file on one machine without a server, a cluster or a language runtime. A run reads in bounded batches, writes checkpoints and continues from the last durable batch after a crash or a kill.
-- **Install:** download one Linux archive.
-- **First pipeline:** `blood-etl run plan.yaml`.
+**2 GiB of JSONL · 6.75 MiB peak RSS · 30 successful resumes.** In the [alpha.1 recovery test](docs/recovery.md#release-v010-alpha1), we interrupted one pipeline 30 times. After the final restart, every output file matched the uninterrupted run byte for byte.
+
+**Performance preview · unreleased SIMD build**
+The [development build](#performance) processed **1 GB of CSV in 4.65–4.67 seconds** on a one-CPU quota. It trimmed, cast, uppercased and filtered rows, then wrote the matches as JSONL. Peak process memory stayed **below 5 MiB** on both runners.
 
 ## Install
 
@@ -99,7 +100,7 @@ Exit codes: 0 success, 1 run failure, 2 invalid usage or plan, 3 completed with 
 
 A run publishes each output part and its rejects durably before it records the input position. After a crash, run the same command again. Resume checks the plan, the source file and the checksum of committed output, and refuses on any mismatch. It never resets or overwrites a directory on its own.
 
-Before this release, the released executable was killed 30 times on a 2 GiB input with one CPU, 512 MiB of memory and no swap, and every output file matched an uninterrupted run. It was also run out of disk space. Details and limits are in [recovery](docs/recovery.md).
+The alpha.1 build also passed [829 disk-full trials](docs/recovery.md#release-v010-alpha1-1) across eight commands. Each trial checked that committed output survived and that retrying after freeing space produced the expected result.
 
 ## Upgrade, back up and roll back
 
@@ -108,9 +109,20 @@ Before this release, the released executable was killed 30 times on a 2 GiB inpu
 - To roll back, run the previous executable against the backup. The first release has no earlier version: keep your source files and delete the output directory to start over.
 - A resume needs the same input file. A copy of the input has a new identity and is refused, so restore outputs and rerun into an empty directory when the input was replaced.
 
-## Speed
+## Performance
 
-blood-etl is not the fastest tool for this work. On 2026-12-28, built from commit 58efbc2 on a 2-vCPU virtual machine with one CPU and 512 MiB of memory, it was 2 to 5 times slower than DuckDB and used less than a tenth of its memory. Method and raw results are in [benchmarks](docs/benchmarks.md). That commit is older than this release.
+The [1 GB benchmark](https://github.com/VickCG/blood-etl/actions/runs/52444970690) compared the unreleased SIMD build with the `dev` baseline on the same runners. The combined transformation ran **3.0× faster on AMD** and **3.6× faster on Intel**. The alpha.1 download above predates these optimizations.
+
+| CSV workload | AMD EPYC 9V45 | Intel Xeon 6973P-C |
+| --- | ---: | ---: |
+| Trim, cast, uppercase and filter → JSONL | **215.1 MB/s** | **214.1 MB/s** |
+| Keep half the rows → JSONL | 190.1 MB/s | 188.7 MB/s |
+| CSV → CSV | 140.3 MB/s | 138.7 MB/s |
+| CSV → JSONL | 113.8 MB/s | 129.5 MB/s |
+
+The [suite](benchmarks/suite_benchmark.py) measured input bytes per second using the median elapsed time of five runs on synthetic data. Both runners used Blood 0.0.25, a one-CPU quota, 512 MiB of memory and no swap. Every output passed its digest check. Peak RSS measures process memory and excludes the filesystem cache.
+
+In an [earlier comparison with DuckDB and Sling](docs/benchmarks.md), build `58efbc2` used less than a tenth of DuckDB’s peak process memory and took 2–5 times as long. We have yet to repeat that comparison with the SIMD build.
 
 ## Limitations
 
