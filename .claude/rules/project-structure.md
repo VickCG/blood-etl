@@ -20,7 +20,7 @@ Apply when adding, moving, naming or splitting any file. `python3 scripts/check_
 | docs | User contracts and the engineering guide |
 | experiments | Raw benchmark and recovery results. Product code never imports them |
 | scripts | Repository checks, their tests and release packaging |
-| site | The landing page: its own Blood package, assets and build script. It and the command line cannot use each other |
+| site | The landing page: its own Blood package, assets, build script, hosting settings and committed build in dist. It and the command line cannot use each other |
 
 The repository root holds only the package manifest and project documents. Do not add source, test or data files there.
 

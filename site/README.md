@@ -18,6 +18,18 @@ Open `http://127.0.0.1:8000/`. Another output directory can be given as `site/bu
 
 Before handing over a change, run `blood lint` and `blood test` in `site`, and `python3 scripts/check_style.py` and `python3 scripts/check_layers.py` at the root.
 
+## Hosting
+
+Cloudflare serves the committed files in `dist` at `bloodetl.com` as a Worker with static assets, named `blood-etl`. The build machine has no Blood or Clang, so it compiles nothing: render the page locally, commit `dist` with the source change and push to `main`.
+
+```sh
+site/build.sh
+python3 tests/site_test.py site/dist
+git add site
+```
+
+The Worker is connected to the repository with root directory `/site/dist` and deploy command `npx wrangler deploy`, which finds `wrangler.jsonc` in the folder above. `dist/.assetsignore` keeps the temporary files of that run out of the upload. A change to the source without a new build leaves the published page unchanged.
+
 ## Content
 
 The page advertises the release named in `src/links.blood`, not the working tree. When that tag changes, update the samples in `src/samples.blood`, run the commands shown on the page against the published archive and compare the output. `tests/site_test.py` names the same tag.
