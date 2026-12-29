@@ -86,6 +86,21 @@ Result on 2026-12-28, commit 83a02b4 with the pg-export fix below, on the same V
 
 A failed Parquet conversion leaves its temporary file. Retrying does not need it removed, but it uses space.
 
+### Release v0.1.0-alpha.1
+
+The same test ran on 2026-12-29 on the executable described under [the release run](#release-v010-alpha1), with PostgreSQL 16 present. No trial was broken. [Raw report](../experiments/recovery/v0.1.0-alpha.1-disk-full.json).
+
+| Command | Injected trials | Full-volume trials | Broken |
+| --- | --- | --- | --- |
+| legacy | 73 | 16 | 0 |
+| pipeline | 74 | 16 | 0 |
+| sqlite-export | 73 | 16 | 0 |
+| sqlite-load | 27 | 16 | 0 |
+| sqlite-load-columns | 28 | 16 | 0 |
+| sqlite-job | 166 | 16 | 0 |
+| parquet | 28 | 16 | 0 |
+| pg-export | 232 | 16 | 0 |
+
 ### Fixed: pg-export lost rows
 
 The first run of this test, on commit c9a8c22, broke 7 pg-export trials. psql exits 0 after a write to its output fails. It stops fetching at the end of the current 64-row batch, so the pending file could have a gap followed by more rows. The export checked only that ids increased, published the file and moved the watermark past the gap. In a reproduction with 3,000 rows and one failed write, the run reported success with 123 rows and the following run brought the total to 2,995.
