@@ -9,7 +9,7 @@ const count = z.int().nonnegative();
 const fileReference = z.object({ path: z.string(), bytes: count, sha256: z.string() });
 
 const manifestSchema = z.object({
-  contract_version: z.string().regex(/^1\./),
+  contract_version: z.string().regex(/^[12]\./),
   run_id: z.string(),
   attempt_id: z.string(),
   job_sha256: z.string(),
@@ -47,8 +47,12 @@ const REDACTED: Record<'quality' | 'summary', string[]> = {
     'count_change',
     'reject_basis_points',
     'thresholds',
+    'released',
+    'metrics',
+    'review',
+    'matching',
   ],
-  summary: ['mode', 'counts', 'comparison', 'streams'],
+  summary: ['mode', 'counts', 'comparison', 'streams', 'operations', 'held_keys'],
 };
 
 export function redact(document: 'quality' | 'summary', text: string): string {
