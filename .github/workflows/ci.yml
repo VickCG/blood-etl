@@ -27,6 +27,7 @@ jobs:
       - name: Install strace and zstd
         run: sudo apt-get update && sudo apt-get install -y strace zstd
       - run: python3 tests/compare_benchmark_test.py
+      - run: python3 tests/suite_benchmark_test.py
       - run: python3 tests/oracle_test.py
       - run: blood pkg fetch
       - run: blood lint

@@ -75,38 +75,60 @@ def expected_line(values, spec):
     return "{" + ",".join(members) + "}\n"
 
 
+def csv_line(values):
+    return ",".join(values) + "\n"
+
+
+def jsonl_line(values):
+    return json_line(zip(FIELDS, values))
+
+
+ENCODERS = dict(csv=csv_line, jsonl=jsonl_line)
+
+
 class Dataset:
-    def __init__(self, root, names):
-        self.root = root
-        self.names = names
+    def __init__(self, names):
         self.digests = {name: hashlib.sha256() for name in names}
         self.emitted = dict.fromkeys(names, 0)
 
     def add(self, streams, rows):
-        streams["csv"].write("".join(",".join(row) + "\n" for row in rows).encode())
-        streams["jsonl"].write("".join(json_line(zip(FIELDS, row)) for row in rows).encode())
-        for name in self.names:
+        for source, stream in streams.items():
+            stream.write("".join(map(ENCODERS[source], rows)).encode())
+        for name, digest in self.digests.items():
             lines = [expected_line(row, WORKLOADS[name]) for row in rows]
-            self.digests[name].update("".join(lines).encode())
+            digest.update("".join(lines).encode())
             self.emitted[name] += sum(1 for line in lines if line)
+
+    def expected(self):
+        return {name: dict(sha256=digest.hexdigest(), rows=self.emitted[name])
+                for name, digest in self.digests.items()}
+
+
+def write_inputs(root, size_mb, dataset, sources):
+    rows = size_mb * 1_000_000 // CSV_ROW_BYTES
+    rng = random.Random(size_mb)
+    streams = {source: (root / f"input.{source}").open("wb") for source in sources}
+    try:
+        for start in range(0, rows, FLUSH_ROWS):
+            batch = [make_row(i, rng) for i in range(start, min(start + FLUSH_ROWS, rows))]
+            dataset.add(streams, batch)
+    finally:
+        for stream in streams.values():
+            stream.close()
+    return rows
 
 
 def generate(root, size_mb, names):
     meta_path = root / "meta.json"
-    if meta_path.exists():
-        meta = json.loads(meta_path.read_text())
-        if set(names) <= set(meta["expected"]):
-            return meta
-    rows = size_mb * 1_000_000 // CSV_ROW_BYTES
-    rng = random.Random(size_mb)
-    dataset = Dataset(root, names)
-    with (root / "input.csv").open("wb") as csv, (root / "input.jsonl").open("wb") as jsonl:
-        for start in range(0, rows, FLUSH_ROWS):
-            batch = [make_row(i, rng) for i in range(start, min(start + FLUSH_ROWS, rows))]
-            dataset.add(dict(csv=csv, jsonl=jsonl), batch)
-    expected = {n: dict(sha256=dataset.digests[n].hexdigest(), rows=dataset.emitted[n])
-                for n in names}
-    meta = dict(rows=rows, expected=expected)
+    meta = json.loads(meta_path.read_text()) if meta_path.exists() else dict(expected={})
+    missing = [name for name in names if name not in meta["expected"]]
+    if not missing:
+        return meta
+    written = {WORKLOADS[name]["source"] for name in meta["expected"]}
+    needed = {WORKLOADS[name]["source"] for name in missing}
+    dataset = Dataset(missing)
+    meta["rows"] = write_inputs(root, size_mb, dataset, needed - written)
+    meta["expected"].update(dataset.expected())
     meta_path.write_text(json.dumps(meta))
     return meta
 
@@ -202,7 +224,7 @@ def main():
     data = args.work.resolve() / f"data-{args.size_mb}"
     data.mkdir(parents=True, exist_ok=True)
     settings = dict(data=data, work=args.work.resolve(), runs=args.runs,
-                    meta=generate(data, args.size_mb, list(WORKLOADS)))
+                    meta=generate(data, args.size_mb, names))
     binaries = [binary.resolve() for binary in args.binaries]
     for binary in binaries:
         print(f"{binary.name}: {binary.stat().st_size / 1_048_576:.2f} MiB")
