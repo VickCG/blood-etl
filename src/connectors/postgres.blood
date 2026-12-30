@@ -24,7 +24,7 @@ fn export_postgres(table: str, after: i64, path: str) -> u64
 }
 
 fn read_snapshot(mut conn: pg.Conn, query: str, path: str)
-    -> Result<u64, pg.Error> needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    -> Result<u64, pg.Error> needs { std.sys.Fs, std.sys.Net, std.sys.Poll, tls.Tls } {
     let snapshot = pg.TxOptions { isolation: .RepeatableRead, read_only: true }
     try {
         .Ok(conn.tx_with(snapshot, { mut session => write_export_rows(mut session, query, path)? })?)
@@ -35,7 +35,7 @@ fn read_snapshot(mut conn: pg.Conn, query: str, path: str)
 }
 
 fn write_export_rows(mut conn: pg.Conn, query: str, path: str) -> u64
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll } fails { pg.Error, std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, tls.Tls } fails { pg.Error, std.sys.IoError } {
     let output = std.sys.Fs.open(path, .ReadWriteCreateTrunc)?
     defer std.sys.Fs.close_quiet(move output)
     let buffer = std.bytes.Bytes.new()
@@ -51,7 +51,7 @@ fn write_export_rows(mut conn: pg.Conn, query: str, path: str) -> u64
 }
 
 fn copy_into_stage(mut conn: pg.Conn, path: str)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll } fails { pg.Error, std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, tls.Tls } fails { pg.Error, std.sys.IoError } {
     let _ = conn.simple_query(STAGE_TABLE)?
     let input = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move input)
@@ -78,7 +78,7 @@ fn load_postgres(path: str, table: str)
 }
 
 fn upsert_payloads(mut conn: pg.Conn, path: str, upsert: str)
-    -> Result<bool, pg.Error> needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    -> Result<bool, pg.Error> needs { std.sys.Fs, std.sys.Net, std.sys.Poll, tls.Tls } {
     try {
         .Ok(conn.tx({ mut session =>
             copy_into_stage(mut session, path)?

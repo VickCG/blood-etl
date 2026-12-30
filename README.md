@@ -233,7 +233,7 @@ In a [separate 1 GB comparison](docs/benchmarks.md#baseline-against-duckdb-2026-
 
 ## Build from source
 
-Blood ETL is written in [Blood](https://github.com/anomalyco/blood). Building it requires [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Clang 16 or later on Linux x86-64.
+Blood ETL is written in [Blood](https://github.com/anomalyco/blood). Building it requires [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and Clang 16 or later on Linux x86-64.
 
 ```sh
 blood pkg fetch
