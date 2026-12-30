@@ -13,7 +13,7 @@ Apply when adding, moving, naming or splitting any file. `python3 scripts/check_
 | src/storage | Durable file operations shared by runner and connectors |
 | src/runner | Batches, manifest, restore and the legacy JSONL runner |
 | src/connectors | External systems and their transfer state |
-| src/cli | Arguments, dispatch, output and exit codes |
+| src/cli | Arguments, dispatch, output and exit codes, and the C network filter that a command installs on itself |
 | tests | Python integration tests and their data modules |
 | benchmarks | Performance scripts |
 | examples | One directory per runnable example, with its plan and input |

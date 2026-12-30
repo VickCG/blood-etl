@@ -116,6 +116,7 @@ jobs:
       - run: python3 tests/delivery_test.py ./blood-etl
       - run: python3 tests/delivery_golden_test.py ./blood-etl
       - run: python3 tests/delivery_recovery_test.py ./blood-etl
+      - run: python3 tests/network_filter_test.py ./blood-etl
       - name: Resume jobs that the previous release started
         run: |
           name="blood-etl-$PREVIOUS_VERSION-linux-x86_64-v3"

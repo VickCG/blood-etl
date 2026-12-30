@@ -85,8 +85,9 @@ fn refuse_delivery(code: str) -> u8 needs { std.sys.Stdio } {
 }
 
 fn run_delivery_command(arguments: Vec<str>)
-    -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, NetworkFilter } {
     if !has_delivery_arguments(arguments) { return run_usage() }
+    if !has_denied_network() { return refuse_delivery("E_SANDBOX") }
     try {
         dispatch_delivery(arguments)?
     } catch {

@@ -95,6 +95,18 @@ Irreversible once a consumer stores deliveries: contract version 1, the meaning 
 
 The MCP adapter is a separate TypeScript package that starts this executable. It was preferred over an MCP server inside the Blood binary so that the engine stays usable alone and follows the official SDK. It holds no record stream, no database access and no publication right.
 
+### Decision: the delivery commands cannot create sockets
+
+`bundle`, `bundle-check`, `bundle-preview` and `bundle-status` install a seccomp filter before they read anything. `socket` and `io_uring_setup` then fail with `EPERM` in the process and in its children. If the filter cannot be installed the command stops with `E_SANDBOX`. The filter is a small C file, `src/cli/deny_network.c`, because the Blood standard library has no sandbox service.
+
+| Alternative | Why not |
+| --- | --- |
+| Run the producer under `unshare` or `bubblewrap` | Ubuntu 24.04 refuses unprivileged user namespaces by default, so callers would need root or a system policy change |
+| `systemd-run` with `RestrictAddressFamilies` | Needs a user service manager, and a caller could no longer signal the producer as its own child |
+| Leave isolation to each caller | The direct command line and the adapter would each need a launcher, and a caller could forget it |
+
+Consequences: Linux on x86-64 or ARM64 only, which matches the supported platforms. An environment that forbids seccomp cannot run the delivery commands. The filter guards against an accidental or injected connection by this executable. It is not a boundary against a replaced executable, so callers still verify the engine digest and give it a minimal environment. Other commands, including the database connectors, are not filtered.
+
 ## 2. Blood code conventions
 
 1. Pin a known working compiler and dependency resolutions. Record the exact build platform. Isolate toolchain upgrades in a separate change with recovery compatibility tests.
