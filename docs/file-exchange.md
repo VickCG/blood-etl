@@ -2,7 +2,7 @@
 
 `bundle` turns one immutable export of store records into a directory of JSONL parts and JSON reports that another program can verify before it loads anything. Blood ETL reads and writes files only here. It takes no database URL, driver setting or credential, and opens no connection. The program that consumes the delivery owns every database operation and every publication decision.
 
-This is an opt-in command of the development build. It does not change `run`, its manifests or its exit codes.
+This is an opt-in command of the development build. It does not change `run`, its manifests or its exit codes. A job of version 2 with a YAML [processing policy](processing-policy.md) is being built and cannot publish yet.
 
 ## Commands
 
@@ -94,7 +94,7 @@ Failures of the whole file publish nothing: invalid UTF-8 (`E_SOURCE_ENCODING`),
 | `countryCode` | Exactly two capital ASCII letters, not trimmed |
 | `latitude`, `longitude` | Decimal numbers within ±90 and ±180, both or neither, not (0, 0). In CSV a blank cell means absent. In JSONL a missing member means absent and `null` is rejected |
 
-These rules are no looser than a schema that trims strings and coerces number-like values, and are stricter for numeric identifiers and for coordinate notation such as `1e1`, `0x10` or `Infinity`. Identifiers keep their leading zeros and never pass through floating point. A consumer must validate each candidate again with its own schema.
+These rules are no looser than a schema that trims strings and coerces number-like values, and are stricter for numeric identifiers and for coordinate notation such as `0x10`. Exponent notation such as `1e1` is accepted. Identifiers keep their leading zeros and never pass through floating point. A consumer must validate each candidate again with its own schema.
 
 ## Records
 

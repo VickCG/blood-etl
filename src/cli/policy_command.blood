@@ -1,0 +1,73 @@
+namespace etl
+
+const POLICY_REFUSAL_HINT: str = "hint: the processing policy was refused. No delivery was published"
+
+fn is_policy_job(path: str) -> bool needs { std.sys.Fs } {
+    let text: Option<str> = try read_bounded_text(path, MAX_PLAN_BYTES)
+    let .Some(raw) = text else { return false }
+    let parsed: Option<std.json.Doc> = try std.json.Doc.parse(raw)
+    let .Some(document) = parsed else { return false }
+    let .Some(version) = document.root().get("version") else { return false }
+    version.as_u64() == .Some(POLICY_JOB_VERSION)
+}
+
+fn is_policy_command(arguments: Vec<str>) -> bool needs { std.sys.Fs } {
+    arguments[0] != "bundle-status" && is_policy_job(arguments[1])
+}
+
+fn read_policy_job(path: str)
+    -> PolicyJob needs { std.sys.Fs } fails { InvalidPlan } {
+    try {
+        let text = read_bounded_text(path, MAX_PLAN_BYTES)?
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_str(text)
+        parse_policy_job(text, hex_digest(bytes.view_of()))?
+    } catch {
+        _ => { fail InvalidPlan {} }
+    }
+}
+
+fn read_policy(job: PolicyJob)
+    -> Policy needs { std.sys.Fs }
+    fails { std.sys.IoError, DeliveryRefused, PolicyRefused } {
+    verify_bound_file(job.directory, job.policy, "E_PLAN_DIGEST")?
+    let path = "${job.directory}/${job.policy.file.path}"
+    try {
+        compile_policy(read_bounded_text(path, MAX_POLICY_BYTES)?)?
+    } catch {
+        std.Malformed => { fail refuse_policy("E_POLICY_ENCODING", "policy") }
+        _ => ?
+    }
+}
+
+fn load_policy_request(path: str)
+    -> PolicyRequest needs { std.sys.Fs }
+    fails { InvalidPlan, std.sys.IoError, DeliveryRefused, PolicyRefused } {
+    let job = read_policy_job(path)?
+    let policy = read_policy(job)?
+    PolicyRequest { job: job, policy: policy }
+}
+
+fn dispatch_policy(arguments: Vec<str>)
+    -> u8 needs { std.sys.Fs, std.sys.Stdio }
+    fails {
+        InvalidPlan, std.sys.IoError, std.Malformed, Conflict, DeliveryRefused, PolicyRefused
+    } {
+    let command = arguments[0].clone()
+    let request = load_policy_request(arguments[1])?
+    if command == "bundle-check" {
+        print_result(std.json.encode(check_policy_request(request)?))?
+        return 0
+    }
+    if command == "bundle-preview" {
+        let limit = preview_limit(arguments[2])?
+        print_result(preview_policy_request(request, limit)?)?
+        return 0
+    }
+    fail DeliveryRefused { code: "E_UNSUPPORTED" }
+}
+
+fn refuse_policy_command(code: str, field: str) -> u8 needs { std.sys.Stdio } {
+    report_failure("$code: $field", POLICY_REFUSAL_HINT)
+    EXIT_USAGE
+}

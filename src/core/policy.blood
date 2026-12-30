@@ -1,0 +1,90 @@
+namespace etl
+
+const POLICY_JOB_VERSION: u64 = 2
+const POLICY_CONTRACT_VERSION: str = "2.0"
+const POLICY_VERSION: u64 = 1
+const MAX_POLICY_BYTES: u64 = 16_384
+const MAX_POLICY_DERIVATIONS: u64 = 16
+const MAX_DERIVATION_STEPS: u64 = 8
+const MAX_DECISION_BYTES: u64 = 67_108_864
+const MAX_REFERENCE_BYTES: u64 = 67_108_864
+
+const NAME_FIELD: u64 = 2
+const ADDRESS_FIELD: u64 = 3
+
+@derive(Copy)
+pub enum Step {
+    Trim
+    NfcLatin
+    Lower
+    CollapseWhitespace
+    FoldAccents
+}
+
+@derive(Copy)
+pub enum TextSource {
+    Field(u64)
+    Derived(u64)
+}
+
+pub struct Derivation {
+    pub source: TextSource
+    pub name: str
+    pub steps: Vec<Step>
+}
+
+pub enum KeyRules {
+    Standard(bool)
+    Derived(Vec<Derivation>)
+}
+
+pub struct Policy {
+    pub mapping: Mapping
+    pub derivations: Vec<Derivation>
+}
+
+pub struct BoundFile {
+    pub file: FileRef
+    pub bytes: u64
+}
+
+pub struct PolicyBaseline {
+    pub id: str
+    pub revision: u64
+    pub bound: BoundFile
+}
+
+pub struct PolicyDecisions {
+    pub revision: u64
+    pub bound: BoundFile
+}
+
+pub struct ReferenceFile {
+    pub table: str
+    pub revision: str
+    pub bound: BoundFile
+}
+
+pub struct PolicyJob {
+    pub mode: str
+    pub identity: DeliveryIdentity
+    pub directory: str
+    pub evidence_prefix: str
+    pub coverage: str
+    pub allow_empty: bool
+    pub policy: BoundFile
+    pub input: BoundFile
+    pub baseline: Option<PolicyBaseline>
+    pub decisions: Option<PolicyDecisions>
+    pub references: Vec<ReferenceFile>
+    pub fingerprint: str
+}
+
+pub struct PolicyRefused {
+    pub code: str
+    pub field: str
+}
+
+fn refuse_policy(code: str, field: str) -> PolicyRefused {
+    PolicyRefused { code: code.clone(), field: field.clone() }
+}

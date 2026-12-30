@@ -1,0 +1,120 @@
+namespace etl
+
+const MAX_POLICY_OUTPUT_BYTES: u64 = 65_536
+
+fn require_allowed_keys(node: std.json.DocNode, allowed: Vec<str>, path: str)
+    fails { PolicyRefused } {
+    if !node.is_object() { fail refuse_policy("E_POLICY_TYPE", path) }
+    let checked: Option<()> = try check_keys(node, allowed)
+    if checked is .None { fail refuse_policy("E_POLICY_UNKNOWN_FIELD", path) }
+}
+
+fn policy_member(node: std.json.DocNode, key: str, path: str)
+    -> std.json.DocNode from { node } fails { PolicyRefused } {
+    let .Some(member) = node.get(key) else { fail refuse_policy("E_POLICY_REQUIRED", path) }
+    member
+}
+
+fn policy_text(node: std.json.DocNode, key: str, path: str) -> str fails { PolicyRefused } {
+    let .Some(value) = policy_member(node, key, path)?.as_str() else {
+        fail refuse_policy("E_POLICY_TYPE", path)
+    }
+    value.clone()
+}
+
+fn refuse_unimplemented(root: std.json.DocNode) fails { PolicyRefused } {
+    let sections = ["lookups", "quality", "matching", "comparison"]
+    for index in 0..sections.len() {
+        let name = sections[index].clone()
+        if root.get(name) is .Some(_) { fail refuse_policy("E_POLICY_UNSUPPORTED", name) }
+    }
+}
+
+fn check_policy_header(root: std.json.DocNode) fails { PolicyRefused } {
+    require_allowed_keys(root, [
+        "policy_version", "rules_version", "format", "extra_columns", "columns", "derive",
+        "lookups", "quality", "matching", "comparison"
+    ], "policy")?
+    let version = policy_member(root, "policy_version", "policy_version")?.as_u64()
+    if version != .Some(POLICY_VERSION) {
+        fail refuse_policy("E_POLICY_VERSION", "policy_version")
+    }
+    refuse_unimplemented(root)?
+}
+
+fn policy_columns(root: std.json.DocNode) -> Vec<str> fails { PolicyRefused } {
+    let node = policy_member(root, "columns", "columns")?
+    require_allowed_keys(node, [
+        "sourceRecordId", "countryCode", "name", "address", "latitude", "longitude"
+    ], "columns")?
+    let columns: Option<Vec<str>> = try map_store_columns(node)
+    let .Some(mapped) = columns else { fail refuse_policy("E_POLICY_COLUMNS", "columns") }
+    mapped
+}
+
+fn policy_extra_columns(root: std.json.DocNode) -> bool fails { PolicyRefused } {
+    let ignores: Option<bool> = try ignores_extras(root)
+    let .Some(value) = ignores else {
+        fail refuse_policy("E_POLICY_VALUE", "extra_columns")
+    }
+    value
+}
+
+fn policy_mapping(root: std.json.DocNode) -> Mapping fails { PolicyRefused } {
+    let rules_version = policy_text(root, "rules_version", "rules_version")?
+    if !is_delivery_id(rules_version) {
+        fail refuse_policy("E_POLICY_VALUE", "rules_version")
+    }
+    let format = policy_text(root, "format", "format")?
+    if !valid_format(format) { fail refuse_policy("E_POLICY_VALUE", "format") }
+
+    Mapping {
+        rules_version: rules_version,
+        format: format,
+        columns: policy_columns(root)?,
+        ignores_extra_columns: policy_extra_columns(root)?,
+        folds_accents: false
+    }
+}
+
+fn build_policy(document: str)
+    -> Policy fails { std.json.Bad, PolicyRefused } {
+    let parsed = std.json.Doc.parse(document)?
+    let root = parsed.root()
+    check_policy_header(root)?
+    Policy { mapping: policy_mapping(root)?, derivations: parse_derivations(root)? }
+}
+
+fn yaml_refusal(kind: yaml.ErrorKind, position: str) -> PolicyRefused {
+    match kind {
+        .DuplicateKey => refuse_policy("E_POLICY_DUPLICATE_KEY", position),
+        _ => refuse_policy("E_POLICY_SYNTAX", position),
+    }
+}
+
+fn policy_json(content: str) -> str fails { PolicyRefused } {
+    let limits = ConfigLimits {
+        input_bytes: MAX_POLICY_BYTES, output_bytes: MAX_POLICY_OUTPUT_BYTES
+    }
+    try {
+        convert_yaml(content, limits)?
+    } catch {
+        yaml.Error { kind, line, col, offset, msg } => {
+            fail yaml_refusal(kind, "line $line column $col")
+        }
+        InvalidPlan => { fail refuse_policy("E_POLICY_SYNTAX", "policy") }
+    }
+}
+
+fn compile_policy(content: str) -> Policy fails { PolicyRefused } {
+    if std.text.len(content) > MAX_POLICY_BYTES {
+        fail refuse_policy("E_POLICY_LIMIT", "policy")
+    }
+    let document = policy_json(content)?
+    try {
+        build_policy(document)?
+    } catch {
+        std.json.Bad => { fail refuse_policy("E_POLICY_SYNTAX", "policy") }
+        _ => ?
+    }
+}

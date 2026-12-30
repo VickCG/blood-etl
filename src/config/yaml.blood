@@ -3,28 +3,35 @@ namespace etl
 const MAX_CONFIG_DEPTH: u64 = 12
 const MAX_CONFIG_NODES: u64 = 4096
 
+@derive(Copy)
+pub struct ConfigLimits {
+    pub input_bytes: u64
+    pub output_bytes: u64
+}
+
 fn yaml_plan(content: str) -> str fails { InvalidPlan } {
     try {
-        convert_yaml(content)?
+        convert_yaml(content, ConfigLimits { input_bytes: MAX_PLAN_BYTES, output_bytes: MAX_PLAN_BYTES })?
     } catch {
         yaml.Error => { fail InvalidPlan {} }
         InvalidPlan => { fail InvalidPlan {} }
     }
 }
 
-fn convert_yaml(content: str) -> str fails { yaml.Error, InvalidPlan } {
-    let limits = yaml.Options {
+fn convert_yaml(content: str, limits: ConfigLimits)
+    -> str fails { yaml.Error, InvalidPlan } {
+    let options = yaml.Options {
         max_depth: MAX_CONFIG_DEPTH, max_nodes: MAX_CONFIG_NODES,
-        max_input_bytes: MAX_PLAN_BYTES, max_decoded_bytes: MAX_PLAN_BYTES,
+        max_input_bytes: limits.input_bytes, max_decoded_bytes: limits.input_bytes,
         allow_duplicate_keys: false, validate_aliases: true
     }
-    let document = yaml.Doc.parse_with(content, limits)?
+    let document = yaml.Doc.parse_with(content, options)?
     if document.doc_count() != 1 { fail InvalidPlan {} }
 
     if document.root_id() is .Some(root) && document.kind(root) is .Map {
         let output = std.bytes.Bytes.new()
         emit_config(document, root, mut output)?
-        if output.len() > MAX_PLAN_BYTES { fail InvalidPlan {} }
+        if output.len() > limits.output_bytes { fail InvalidPlan {} }
         return output.into_str_lossy()
     }
     fail InvalidPlan {}

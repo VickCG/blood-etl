@@ -2,11 +2,11 @@ namespace etl
 
 pub struct RecordBuilder {
     pub normalizer: Normalizer
-    pub folds_accents: bool
+    pub rules: KeyRules
 }
 
-fn new_record_builder(folds_accents: bool) -> RecordBuilder {
-    RecordBuilder { normalizer: new_normalizer(), folds_accents: folds_accents }
+fn new_record_builder(rules: KeyRules) -> RecordBuilder {
+    RecordBuilder { normalizer: new_normalizer(), rules: rules.clone() }
 }
 
 fn candidate_json(store: Store) -> str {
@@ -21,10 +21,20 @@ fn candidate_json(store: Store) -> str {
 }
 
 fn keys_json(builder: RecordBuilder, store: Store) -> str {
+    match builder.rules.clone() {
+        .Standard(folds_accents) => standard_keys_json(builder, store, folds_accents),
+        .Derived(derivations) => {
+            let values = derive_values(builder.normalizer, derivations, store)
+            derived_keys_json(derivations, values)
+        }
+    }
+}
+
+fn standard_keys_json(builder: RecordBuilder, store: Store, folds_accents: bool) -> str {
     let name = search_key(builder.normalizer, store.name)
     let address = search_key(builder.normalizer, store.address)
     let body = "{\"name\":${std.json.encode(name)},\"address\":${std.json.encode(address)}"
-    if builder.folds_accents {
+    if folds_accents {
         let folded_name = strip_accents(builder.normalizer, name)
         let folded_address = strip_accents(builder.normalizer, address)
         std.text.push(mut body, ",\"nameFolded\":${std.json.encode(folded_name)}")

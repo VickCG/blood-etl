@@ -89,8 +89,13 @@ fn run_delivery_command(arguments: Vec<str>)
     if !has_delivery_arguments(arguments) { return run_usage() }
     if !has_denied_network() { return refuse_delivery("E_SANDBOX") }
     try {
-        dispatch_delivery(arguments)?
+        if is_policy_command(arguments) {
+            dispatch_policy(arguments)?
+        } else {
+            dispatch_delivery(arguments)?
+        }
     } catch {
+        PolicyRefused { code, field } => refuse_policy_command(code, field),
         InvalidPlan => {
             report_failure("E_PLAN: invalid delivery job", DELIVERY_PLAN_HINT)
             EXIT_USAGE

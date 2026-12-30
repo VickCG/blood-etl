@@ -1,0 +1,77 @@
+namespace etl
+
+fn step_named(name: str, path: str) -> Step fails { PolicyRefused } {
+    match name {
+        "trim" => .Trim,
+        "nfc_latin" => .NfcLatin,
+        "lower" => .Lower,
+        "collapse_whitespace" => .CollapseWhitespace,
+        "fold_accents" => .FoldAccents,
+        _ => { fail refuse_policy("E_POLICY_UNKNOWN_SYMBOL", path) }
+    }
+}
+
+fn require_list(node: std.json.DocNode, limit: u64, path: str) fails { PolicyRefused } {
+    if !node.is_array() { fail refuse_policy("E_POLICY_TYPE", path) }
+    if node.len() > limit { fail refuse_policy("E_POLICY_LIMIT", path) }
+}
+
+fn parse_steps(node: std.json.DocNode, path: str) -> Vec<Step> fails { PolicyRefused } {
+    require_list(node, MAX_DERIVATION_STEPS, path)?
+    if node.len() == 0 { fail refuse_policy("E_POLICY_REQUIRED", path) }
+    let steps: Vec<Step> = []
+    for index in 0..node.len() {
+        let item_path = "$path[$index]"
+        let .Some(item) = node.at(index) else { fail refuse_policy("E_POLICY_TYPE", item_path) }
+        let .Some(name) = item.as_str() else { fail refuse_policy("E_POLICY_TYPE", item_path) }
+        steps.push(step_named(name, item_path)?)
+    }
+    steps
+}
+
+fn derivation_source(name: str, derived: Map<str, u64>, path: str)
+    -> TextSource fails { PolicyRefused } {
+    if name == "name" { return .Field(NAME_FIELD) }
+    if name == "address" { return .Field(ADDRESS_FIELD) }
+    let .Some(position) = derived.get_cloned_str(name) else {
+        fail refuse_policy("E_POLICY_UNKNOWN_SYMBOL", path)
+    }
+    .Derived(position)
+}
+
+fn check_derived_name(name: str, derived: Map<str, u64>, path: str) fails { PolicyRefused } {
+    if !is_identifier(name) { fail refuse_policy("E_POLICY_VALUE", path) }
+    let shadows_field = name == "name" || name == "address" || name == "latitude"
+        || name == "longitude"
+    if shadows_field || derived.contains_str(name) {
+        fail refuse_policy("E_POLICY_CONFLICT", path)
+    }
+}
+
+fn parse_derivation(node: std.json.DocNode, derived: Map<str, u64>, path: str)
+    -> Derivation fails { PolicyRefused } {
+    require_allowed_keys(node, ["from", "into", "steps"], path)?
+    let source_name = policy_text(node, "from", "$path.from")?
+    let source = derivation_source(source_name, derived, "$path.from")?
+    let name = policy_text(node, "into", "$path.into")?
+    check_derived_name(name, derived, "$path.into")?
+
+    let steps = parse_steps(policy_member(node, "steps", "$path.steps")?, "$path.steps")?
+    Derivation { source: source, name: name, steps: steps }
+}
+
+fn parse_derivations(root: std.json.DocNode) -> Vec<Derivation> fails { PolicyRefused } {
+    let node = policy_member(root, "derive", "derive")?
+    require_list(node, MAX_POLICY_DERIVATIONS, "derive")?
+    let derived: Map<str, u64> = std.Map.new()
+    let derivations: Vec<Derivation> = []
+
+    for index in 0..node.len() {
+        let path = "derive[$index]"
+        let .Some(item) = node.at(index) else { fail refuse_policy("E_POLICY_TYPE", path) }
+        let derivation = parse_derivation(item, derived, path)?
+        derived.put(derivation.name.clone(), index)
+        derivations.push(derivation)
+    }
+    derivations
+}

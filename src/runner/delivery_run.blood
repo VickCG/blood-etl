@@ -73,7 +73,7 @@ fn complete_ingest(request: DeliveryRequest, checkpoint: Checkpoint)
     let input = std.sys.Fs.open(attempt_path(job, job.input), .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move input)
 
-    let ingest = new_ingest(job, request.mapping, checkpoint)
+    let ingest = new_ingest(delivery_setup(job, request.mapping), checkpoint)
     ingest.shows_progress = request.shows_progress
     ingest_source(input, mut ingest)?
     let _ = verify_file(job, job.input, "E_INPUT_CHANGED")?
@@ -119,7 +119,7 @@ fn sort_snapshots(request: DeliveryRequest, entries: Vec<PartEntry>, sort: str)
     sort_candidates(delivery_root(job.directory), entries, mut current)?
     let previous = new_sorter("$sort/previous")
     if job.baseline is .Some(baseline) {
-        let builder = new_record_builder(request.mapping.folds_accents)
+        let builder = new_record_builder(.Standard(request.mapping.folds_accents))
         sort_baseline(attempt_path(job, baseline.file), builder, mut previous)?
     }
     let current_path = finish_sort(mut current)?

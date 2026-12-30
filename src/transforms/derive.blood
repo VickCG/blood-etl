@@ -1,0 +1,69 @@
+namespace etl
+
+fn apply_step(normalizer: Normalizer, step: Step, text: str) -> str {
+    match step {
+        .Trim => trim_script_spaces(text),
+        .NfcLatin => to_nfc(normalizer, text),
+        .Lower => to_nfc(normalizer, std.text.lower(text)),
+        .CollapseWhitespace => collapse_script_spaces(text),
+        .FoldAccents => strip_accents(normalizer, text),
+    }
+}
+
+fn apply_steps(normalizer: Normalizer, steps: Vec<Step>, text: str) -> str {
+    let value = text.clone()
+    for index in 0..steps.len() {
+        value = apply_step(normalizer, steps[index], value)
+    }
+    value
+}
+
+fn field_text(store: Store, field: u64) -> str {
+    if field == NAME_FIELD { return store.name.clone() }
+    store.address.clone()
+}
+
+fn source_text(store: Store, source: TextSource, derived: Vec<str>) -> str {
+    match source {
+        .Field(field) => field_text(store, field),
+        .Derived(position) => derived[position].clone(),
+    }
+}
+
+fn derive_values(normalizer: Normalizer, derivations: Vec<Derivation>, store: Store) -> Vec<str> {
+    let values: Vec<str> = []
+    for index in 0..derivations.len() {
+        let text = source_text(store, derivations[index].source, values)
+        values.push(apply_steps(normalizer, derivations[index].steps, text))
+    }
+    values
+}
+
+fn derived_keys_json(names: Vec<Derivation>, values: Vec<str>) -> str {
+    let body = "{"
+    for index in 0..names.len() {
+        if index > 0 { std.text.push(mut body, ",") }
+        let name = std.json.encode(names[index].name)
+        std.text.push(mut body, "$name:${std.json.encode(values[index])}")
+    }
+    std.text.push(mut body, "}")
+    body
+}
+
+priv fn standard_steps() -> Vec<Step> {
+    [.Trim, .NfcLatin, .Lower, .CollapseWhitespace]
+}
+
+test "declared steps reproduce the search key of contract 1.0" {
+    let normalizer = new_normalizer()
+    let text = "  H\u{1ed2}NG   TR\u{c0}\u{a0}Ho\u{302}\u{300}ng  "
+    assert apply_steps(normalizer, standard_steps(), text) == search_key(normalizer, text)
+}
+
+test "folding follows lower casing and keeps digits, floors and kiosks" {
+    let normalizer = new_normalizer()
+    let key = apply_steps(normalizer, standard_steps(), "Kiot 012, T\u{1ea7}ng 2 \u{110}\u{1ed3}ng Kh\u{1edf}i")
+    let folded = apply_steps(normalizer, [.FoldAccents], key)
+    assert folded == "kiot 012, tang 2 dong khoi"
+    assert apply_steps(normalizer, [.FoldAccents], folded) == folded
+}

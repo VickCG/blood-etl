@@ -1,0 +1,121 @@
+namespace etl
+
+fn require_count(node: std.json.DocNode, key: str) -> u64 fails { InvalidPlan } {
+    let .Some(value) = require_member(node, key)?.as_u64() else { fail InvalidPlan {} }
+    value
+}
+
+fn parse_bound_file(node: std.json.DocNode, limit: u64) -> BoundFile fails { InvalidPlan } {
+    let bytes = require_count(node, "bytes")?
+    if bytes > limit { fail InvalidPlan {} }
+    BoundFile { file: parse_file_ref(node)?, bytes: bytes }
+}
+
+fn require_bound_file(root: std.json.DocNode, key: str, limit: u64)
+    -> BoundFile fails { InvalidPlan } {
+    let node = require_member(root, key)?
+    check_keys(node, ["path", "bytes", "sha256"])?
+    parse_bound_file(node, limit)?
+}
+
+fn parse_policy_baseline(root: std.json.DocNode) -> Option<PolicyBaseline> fails { InvalidPlan } {
+    let node = require_member(root, "baseline")?
+    if node.is_null() { return .None }
+    check_keys(node, ["id", "revision", "path", "bytes", "sha256"])?
+    let revision = require_count(node, "revision")?
+    if revision == 0 { fail InvalidPlan {} }
+    .Some(PolicyBaseline {
+        id: require_identifier(node, "id")?, revision: revision,
+        bound: parse_bound_file(node, MAX_SNAPSHOT_BYTES)?
+    })
+}
+
+fn parse_policy_decisions(root: std.json.DocNode) -> Option<PolicyDecisions> fails { InvalidPlan } {
+    let node = require_member(root, "decisions")?
+    if node.is_null() { return .None }
+    check_keys(node, ["revision", "path", "bytes", "sha256"])?
+    let revision = require_count(node, "revision")?
+    .Some(PolicyDecisions { revision: revision, bound: parse_bound_file(node, MAX_DECISION_BYTES)? })
+}
+
+fn parse_reference(node: std.json.DocNode) -> ReferenceFile fails { InvalidPlan } {
+    check_keys(node, ["table", "revision", "path", "bytes", "sha256"])?
+    let table = require_text(node, "table")?
+    if table != "aliases" && table != "divisions" { fail InvalidPlan {} }
+    ReferenceFile {
+        table: table, revision: require_identifier(node, "revision")?,
+        bound: parse_bound_file(node, MAX_REFERENCE_BYTES)?
+    }
+}
+
+fn parse_references(root: std.json.DocNode) -> Vec<ReferenceFile> fails { InvalidPlan } {
+    let node = require_member(root, "references")?
+    if !node.is_array() || node.len() > 2 { fail InvalidPlan {} }
+    let references: Vec<ReferenceFile> = []
+    for index in 0..node.len() {
+        let .Some(item) = node.at(index) else { fail InvalidPlan {} }
+        references.push(parse_reference(item)?)
+    }
+    if references.len() == 2 && references[0].table == references[1].table { fail InvalidPlan {} }
+    references
+}
+
+fn bound_paths(job: PolicyJob) -> Vec<str> {
+    let paths = [job.policy.file.path.clone(), job.input.file.path.clone()]
+    if job.baseline is .Some(baseline) { paths.push(baseline.bound.file.path.clone()) }
+    if job.decisions is .Some(decisions) { paths.push(decisions.bound.file.path.clone()) }
+    for index in 0..job.references.len() {
+        paths.push(job.references[index].bound.file.path.clone())
+    }
+    paths
+}
+
+fn check_unique_paths(job: PolicyJob) fails { InvalidPlan } {
+    let paths = bound_paths(job)
+    if index_keys(paths).len() != paths.len() { fail InvalidPlan {} }
+}
+
+fn check_policy_job_members(root: std.json.DocNode) fails { InvalidPlan } {
+    check_keys(root, [
+        "version", "contract", "mode", "run_id", "attempt_id", "sequence", "workspace_id",
+        "source_id", "snapshot_id", "directory", "evidence_prefix", "coverage", "allow_empty",
+        "policy", "input", "baseline", "decisions", "references"
+    ])?
+    if require_member(root, "version")?.as_u64() != .Some(POLICY_JOB_VERSION) {
+        fail InvalidPlan {}
+    }
+    if require_text(root, "contract")? != POLICY_CONTRACT_VERSION { fail InvalidPlan {} }
+}
+
+fn build_policy_job(raw: str, fingerprint: str)
+    -> PolicyJob fails { std.json.Bad, InvalidPlan } {
+    let document = std.json.Doc.parse(raw)?
+    let root = document.root()
+    check_policy_job_members(root)?
+    let directory = require_text(root, "directory")?
+    let mode = require_choice(root, "mode", ["ingestion", "comparison"])?
+    let baseline = parse_policy_baseline(root)?
+    if !is_safe_path(directory) { fail InvalidPlan {} }
+    if mode == "ingestion" && baseline is .Some(_) { fail InvalidPlan {} }
+
+    let job = PolicyJob {
+        mode: mode, identity: parse_identity(root)?, directory: directory,
+        evidence_prefix: require_identifier(root, "evidence_prefix")?,
+        coverage: require_choice(root, "coverage", ["complete", "incomplete"])?,
+        allow_empty: read_flag(root, "allow_empty")?,
+        policy: require_bound_file(root, "policy", MAX_POLICY_BYTES)?,
+        input: require_bound_file(root, "input", MAX_SNAPSHOT_BYTES)?,
+        baseline: baseline, decisions: parse_policy_decisions(root)?,
+        references: parse_references(root)?, fingerprint: fingerprint.clone()
+    }
+    check_unique_paths(job)?
+    job
+}
+
+fn parse_policy_job(raw: str, fingerprint: str) -> PolicyJob fails { InvalidPlan } {
+    try {
+        build_policy_job(raw, fingerprint)?
+    } catch {
+        _ => { fail InvalidPlan {} }
+    }
+}
