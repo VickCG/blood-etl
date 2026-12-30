@@ -35,6 +35,7 @@ python3 tests/projection_recovery_test.py ./blood-etl
 python3 tests/refresh_test.py ./blood-etl
 python3 tests/oracle_test.py
 python3 tests/compare_benchmark_test.py
+python3 tests/suite_benchmark_test.py
 ```
 
 | Test | Also needs |
