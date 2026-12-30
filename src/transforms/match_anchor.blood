@@ -29,8 +29,8 @@ fn after_last_place(words: Vec<str>) -> u64 {
     start
 }
 
-fn anchor_of(normalizer: Normalizer, segment: str) -> str {
-    let words = fold_to_words(normalizer, segment)
+fn anchor_of(matcher: Matcher, segment: str) -> str {
+    let words = address_words(matcher, segment)
     let start = after_last_place(words)
     if start == 0 { return "" }
 
@@ -59,11 +59,11 @@ fn push_anchor_keys(mut found: AnchorKeys, anchor: str, name_words: Vec<str>) {
     }
 }
 
-fn anchor_keys(normalizer: Normalizer, features: MatchFeatures) -> AnchorKeys {
+fn anchor_keys(matcher: Matcher, features: MatchFeatures) -> AnchorKeys {
     let segments = std.text.split(features.address, ",")
     let found = AnchorKeys { keys: [], seen: std.Map.new(), is_truncated: false }
     for index in 0..segments.len() {
-        let anchor = anchor_of(normalizer, segments[index])
+        let anchor = anchor_of(matcher, segments[index])
         if anchor != "" { push_anchor_keys(mut found, anchor, features.name_words) }
     }
     found

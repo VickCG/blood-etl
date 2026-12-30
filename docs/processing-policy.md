@@ -144,7 +144,7 @@ Missing listed records are compared with new keys inside blocks of the same bran
 
 `recovery: candidate-recovery-1` in the `matching` section adds candidates that the two blocks miss. In each comma-separated part of the written address, the last of the words `cho`, `ngo`, `ngach`, `hem`, `kiet` and `ga`, compared without accents, starts an anchor: the next two words that do not begin with a digit. Records that share an anchor and a name word of at least two characters are compared. A pair that the standard blocks do not report as plausible is added as `review` with the reason `RECOVERED_CANDIDATE`, whatever its score, so it is never a suggestion. The candidates that the standard blocks report are unchanged.
 
-The 50 record limit applies to each anchor block and a skipped block is reported as `OVERSIZED_BLOCK`. A record with more than 32 anchor keys keeps the first 32 and is reported as `RECOVERY_KEY_LIMIT`. Abbreviated place words are not expanded, and the same anchor in two cities collides, which a person has to settle. Without the member the section behaves as before.
+The 50 record limit applies to each anchor block and a skipped block is reported as `OVERSIZED_BLOCK`. A record with more than 32 anchor keys keeps the first 32 and is reported as `RECOVERY_KEY_LIMIT`. Each part is first read with the address `abbreviations` and `numbered_prefixes` of the policy, so `k: kiet` lets `k. Hoa Sữa` share an anchor with `kiệt Hoa Sữa`. No abbreviation is assumed: list one only where it has a single meaning in that source, because `k` can also stand for `khu` or `khối`. The reference rule has no such list. The same anchor in two cities collides, which a person has to settle. Without the member the section behaves as before.
 
 ### YAML subset
 

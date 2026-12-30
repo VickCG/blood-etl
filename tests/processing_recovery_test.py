@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from delivery_data import store
+from delivery_data import delivery_files, store
 from processing_data import (MATCHING, applied, approve_period, build_period, decision,
                              empty_state, policy_text, process)
 
@@ -19,6 +19,7 @@ DEFAULT_POLICY = policy_text(matching=True)
 RECOVERY_POLICY = DEFAULT_POLICY.replace(
     MATCHING, MATCHING + f"  recovery: {VECTORS['version']}\n")
 CROWD = 60
+ALIAS_POLICY = RECOVERY_POLICY.replace('dchi: ""}', 'dchi: "", k: kiet}')
 
 
 def rows_of(listed):
@@ -117,8 +118,36 @@ def check_a_full_anchor_block_is_reported(root):
                 if "RECOVERED_CANDIDATE" in entry["reasons"]]
 
 
+def check_a_listed_abbreviation_reaches_the_anchor(root):
+    prior = [store("A01", name="Mây Trắng Coffee", address="12 kiệt Hoa Sữa, Phường Hai"),
+             store("A02", name="Trà Lành", address="30 kiệt Giếng Ngọc, Phường Ba")]
+    moved = [store("B01", name="Coffee Mây Trắng", address="ngách 4 k. Hoa Sữa, Phường Bảy"),
+             store("B02", name="Phở Gió", address="ngách 6 k. Giếng Ngọc, Phường Tám")]
+    state = approved_state(root, prior + filler())
+    plain = rematch(root, "plain", state, moved + filler(), RECOVERY_POLICY)
+    assert outcomes(plain) == [], outcomes(plain)
+    listed = rematch(root, "listed", state, moved + filler(), ALIAS_POLICY)
+    assert outcomes(listed) == [("A01", "B01", "review", ("RECOVERED_CANDIDATE",))], outcomes(listed)
+
+
+def check_duplicate_rows_and_a_rebuild_change_nothing(root):
+    state = vector_state(root)
+    rows = rows_of(VECTORS["current"]) + filler()
+    once = rematch(root, "once", state, rows, RECOVERY_POLICY)
+    repeated = rematch(root, "repeated", state, rows + rows[:2], RECOVERY_POLICY)
+    assert outcomes(repeated) == outcomes(once), outcomes(repeated)
+
+    attempt = build_period(root, "rebuilt", rows, state=state, policy=RECOVERY_POLICY)
+    first = process(BINARY, attempt)
+    files = delivery_files(attempt)
+    (attempt.directory / "delivery" / "manifest.json").unlink()
+    assert process(BINARY, attempt) == first and delivery_files(attempt) == files, "a rebuild differs"
+
+
 CHECKS = [check_default_policy_is_unchanged, check_recovery_matches_the_reference,
-          check_recovered_pairs_keep_human_decisions, check_a_full_anchor_block_is_reported]
+          check_recovered_pairs_keep_human_decisions, check_a_full_anchor_block_is_reported,
+          check_a_listed_abbreviation_reaches_the_anchor,
+          check_duplicate_rows_and_a_rebuild_change_nothing]
 
 
 def main():

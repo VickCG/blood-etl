@@ -71,7 +71,7 @@ fn index_anchors(mut run: Processing, member: BlockMember, features: MatchFeatur
     let .Some(matcher) = run.matcher else { return }
     if matcher.rules.recovery == "" { return }
 
-    let found = anchor_keys(matcher.normalizer, features)
+    let found = anchor_keys(matcher, features)
     if found.is_truncated {
         push_coverage_case(mut run, "recovery:${member.id}", REASON_RECOVERY_LIMIT)?
     }
