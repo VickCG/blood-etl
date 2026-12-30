@@ -1,0 +1,9 @@
+namespace etl
+
+extern service NetworkFilter {
+    fn deny_network() -> i32 = "blood_etl_deny_network";
+}
+
+fn has_denied_network() -> bool needs { NetworkFilter } {
+    NetworkFilter.deny_network() == 0
+}

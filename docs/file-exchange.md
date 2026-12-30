@@ -23,6 +23,10 @@ Exit codes: 0 published, 3 published with rejected rows, 1 refused or failed, 2 
 
 `bundle-status` prints `state`, `phase` (`ingest`, `analyze` or null), `committed_bytes`, `input_bytes`, `rows` and `manifest_sha256`.
 
+## Network
+
+Every delivery command blocks socket creation for itself before it reads the job, so it cannot open a network or local connection. The filter needs Linux seccomp. Where it cannot be installed the command exits 1 with `E_SANDBOX` and writes nothing.
+
 ## Attempt directory
 
 ```text
@@ -179,6 +183,7 @@ Run the same command again after a crash, a signal or a full disk. Ingestion con
 | Code | Meaning | Next step |
 | --- | --- | --- |
 | `E_PLAN` | Invalid job or plan (exit 2) | Correct it in a new attempt |
+| `E_SANDBOX` | The network filter could not be installed | Run on Linux x86-64 or ARM64 and allow seccomp |
 | `E_PLAN_DIGEST`, `E_INPUT_CHANGED`, `E_BASELINE` | A supplied file does not match its digest or its rules | Export again as a new run |
 | `E_IDENTITY` | The attempt directory belongs to another job | Use the original job or a new directory |
 | `E_STATE` | Committed output or checkpoint does not verify | Quarantine the attempt and start another |
@@ -202,6 +207,6 @@ Nothing is truncated to fit a limit.
 
 ## What the caller owns
 
-- Network isolation and a minimal environment for the process. The command needs neither.
+- A minimal environment for the process. The command needs none. Verify the digest of the executable you start.
 - Retention and deletion. Keep a delivery until its receipt is recorded and the audit period ends. Delete only attempts with no running producer. Rejects and evidence may still be sensitive.
 - Source permissions, identity matching, review, approval, database writes and rollback.

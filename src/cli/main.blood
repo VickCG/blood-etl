@@ -116,7 +116,9 @@ pub fn main() -> u8 needs { PostgresAccess, std.sys.Process } {
     let is_transfer = arguments.len() >= 3 || (arguments.len() == 2 && arguments[0] == "pg-schema")
     if is_transfer && is_connector(arguments[0]) { return run_connector(arguments) }
     if arguments.len() >= 2 && is_delivery_command(arguments[0]) {
-        return run_delivery_command(arguments)
+        provide { NetworkFilter } {
+            return run_delivery_command(arguments)
+        }
     }
     let wants_progress = arguments.len() == 3 && arguments[2] == "--progress"
         && (arguments[0] == "run" || arguments[0] == "refresh")
