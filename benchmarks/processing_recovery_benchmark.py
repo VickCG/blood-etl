@@ -1,4 +1,4 @@
-"""Time and peak memory of a matching period with candidate recovery off and on. Linux only.
+"""Time and peak memory of a matching period with candidate recovery off and on. Needs GNU time.
 
 Arguments: the release executable and the number of synthetic stores.
 """
@@ -9,7 +9,6 @@ import platform
 import subprocess
 import sys
 import tempfile
-import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 
@@ -60,14 +59,12 @@ def approved_state(binary, root, rows):
 
 
 def measure(binary, attempt):
-    started = time.monotonic()
-    child = subprocess.Popen([str(binary), "bundle", str(attempt.job_path)], env={},
-                             stdout=subprocess.DEVNULL)
-    _, status, usage = os.wait4(child.pid, 0)
-    seconds = time.monotonic() - started
-    child.returncode = os.waitstatus_to_exitcode(status)
-    assert child.returncode == 0, child.returncode
-    return dict(seconds=round(seconds, 2), peak_rss_kib=usage.ru_maxrss)
+    """GNU time starts the engine, so its memory does not include the rows this script holds."""
+    measured = attempt.directory / "time.txt"
+    subprocess.run(["/usr/bin/time", "-f", "%e %M", "-o", str(measured), str(binary), "bundle",
+                    str(attempt.job_path)], env={}, stdout=subprocess.DEVNULL, check=True)
+    seconds, peak_rss_kib = measured.read_text().split()
+    return dict(seconds=float(seconds), peak_rss_kib=int(peak_rss_kib))
 
 
 def report(binary, root, state, name, rows):
