@@ -6,6 +6,7 @@ const PAIR_SEPARATOR: str = "\u{0}"
 pub struct PairRecord {
     pub left: BlockMember
     pub right: BlockMember
+    pub recovered: bool
 }
 
 pub struct BlockState {
@@ -43,11 +44,13 @@ fn report_oversized(mut run: Processing, mut state: BlockState, block: str)
 
 fn push_pairs(mut pairs: Sorter, state: BlockState, left: BlockMember)
     needs { std.sys.Fs } fails { std.sys.IoError } {
+    let recovered = std.text.starts_with(state.key, ANCHOR_BLOCK_PREFIX)
+    let position: u64 = if recovered { 1 } else { 0 }
     for index in 0..state.rights.len() {
         let right = state.rights[index].clone()
         let key = "${left.id}$PAIR_SEPARATOR${right.id}"
-        let record = std.json.encode(PairRecord { left: left.clone(), right: right })
-        push_sorted(mut pairs, sort_line(key, 0, record))?
+        let pair = PairRecord { left: left.clone(), right: right, recovered: recovered }
+        push_sorted(mut pairs, sort_line(key, position, std.json.encode(pair)))?
     }
 }
 

@@ -5,6 +5,7 @@ const SIDE_RIGHT: str = "R"
 const LEFT_POSITION_OFFSET: u64 = 500_000_000_000
 const REASON_UNKEYED: str = "UNKEYED_STORE"
 const REASON_OVERSIZED: str = "OVERSIZED_BLOCK"
+const REASON_RECOVERY_LIMIT: str = "RECOVERY_KEY_LIMIT"
 
 @derive(std.Json)
 pub struct BlockMember {
@@ -65,10 +66,25 @@ fn push_block_member(mut run: Processing, member: BlockMember, block: str)
     push_sorted(mut run.blocks, line)?
 }
 
+fn index_anchors(mut run: Processing, member: BlockMember, features: MatchFeatures)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let .Some(matcher) = run.matcher else { return }
+    if matcher.rules.recovery == "" { return }
+
+    let found = anchor_keys(matcher.normalizer, features)
+    if found.is_truncated {
+        push_coverage_case(mut run, "recovery:${member.id}", REASON_RECOVERY_LIMIT)?
+    }
+    for index in 0..found.keys.len() {
+        push_block_member(mut run, member, found.keys[index])?
+    }
+}
+
 fn index_member(mut run: Processing, member: BlockMember)
     needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
     let .Some(matcher) = run.matcher else { return }
     let features = member_features(matcher, member)
+    index_anchors(mut run, member, features)?
     if features.brand_block == "" && features.street_block == "" {
         run.totals.matching.unkeyed += 1
         push_coverage_case(mut run, "unkeyed:${member.id}", REASON_UNKEYED)?

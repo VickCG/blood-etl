@@ -79,6 +79,7 @@ jobs:
       - run: python3 tests/delivery_lookup_test.py ./blood-etl
       - run: python3 tests/processing_delivery_test.py ./blood-etl
       - run: python3 tests/processing_matching_test.py ./blood-etl
+      - run: python3 tests/processing_recovery_test.py ./blood-etl
       - run: python3 tests/processing_policy_test.py ./blood-etl
       - run: python3 tests/delivery_recovery_test.py ./blood-etl
       - run: python3 tests/network_filter_test.py ./blood-etl
