@@ -190,7 +190,7 @@ def check_crowded(root):
 
 
 def check_normalization(root):
-    names = ["Hồng Trà Ngô Gia", "ĐẬM ĐÀ  Phố", "Cộng Cà Phê", "Đường 3/2", "Ệ ẵ Ữ ợ"]
+    names = ["Tiệm Mẫu Số Một", "ĐẬM ĐÀ  Phố", "Quầy Thử Nghiệm", "Đường 3/2", "Ệ ẵ Ữ ợ"]
     rows = []
     for number, name in enumerate(names):
         rows.append(store(f"c{number}", unicodedata.normalize("NFC", name)))
