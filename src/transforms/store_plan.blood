@@ -1,0 +1,192 @@
+namespace etl
+
+const STATUS_OPEN: str = "open"
+const PLAN_CREATE: str = "create"
+const PLAN_UPDATE: str = "update"
+const PLAN_UNLIST: str = "unlist"
+
+pub struct CurrentListing {
+    pub store: Store
+    pub evidence_ref: str
+    pub observed_json: str
+    pub has_division: bool
+    pub city_code: str
+    pub ward_code: str
+}
+
+pub struct PlanContext {
+    pub normalizer: Normalizer
+    pub baseline_revision: Option<u64>
+}
+
+pub struct TargetRow {
+    pub placement: Placement
+    pub city_code: str
+    pub ward_code: str
+    pub row_hash: str
+    pub status: str
+}
+
+pub struct Intent {
+    pub kind: str
+    pub source_record_id: str
+    pub body: str
+}
+
+fn number_or_null(value: Option<str>) -> str {
+    let .Some(number) = value else { return "null" }
+    number.clone()
+}
+
+fn point_latitude(point: Option<Point>) -> Option<str> {
+    let .Some(found) = point else { return .None }
+    .Some(found.latitude.clone())
+}
+
+fn point_longitude(point: Option<Point>) -> Option<str> {
+    let .Some(found) = point else { return .None }
+    .Some(found.longitude.clone())
+}
+
+fn business_row_hash(store: Store, point: Option<Point>) -> str {
+    let name = std.json.encode(store.name)
+    let address = std.json.encode(store.address)
+    let country = std.json.encode(store.country_code)
+    let longitude = number_or_null(point_longitude(point))
+    let latitude = number_or_null(point_latitude(point))
+    text_digest("[$name,$address,$country,$longitude,$latitude,null]")
+}
+
+fn normalized_store_name(normalizer: Normalizer, name: str) -> str {
+    collapse_script_spaces(std.text.lower(strip_accents(normalizer, name)))
+}
+
+fn prior_place_of(prior: Option<BaselineEntry>) -> Option<PriorPlace> {
+    let .Some(entry) = prior else { return .None }
+    .Some(entry.place.clone())
+}
+
+fn target_row(listing: CurrentListing, prior: Option<BaselineEntry>) -> TargetRow {
+    let placement = place_store(listing.store, prior_place_of(prior))
+    let row_hash = business_row_hash(listing.store, placement.point)
+    let target = TargetRow {
+        placement: placement, city_code: listing.city_code.clone(),
+        ward_code: listing.ward_code.clone(), row_hash: row_hash, status: STATUS_OPEN
+    }
+    let .Some(entry) = prior else { return target }
+    if entry.status == STATUS_CLOSED { target.status = STATUS_CLOSED.clone() }
+    if !listing.has_division {
+        target.city_code = entry.city_code.clone()
+        target.ward_code = entry.ward_code.clone()
+    }
+    target
+}
+
+fn update_reasons(target: TargetRow, entry: BaselineEntry) -> Vec<str> {
+    let reasons: Vec<str> = []
+    let is_moved = target.placement.origin != entry.place.origin
+        || target.placement.is_hidden != entry.place.is_hidden
+    let is_redivided = target.city_code != entry.city_code || target.ward_code != entry.ward_code
+    push_doubt(mut reasons, "FIELDS_CHANGED", target.row_hash != entry.row_hash)
+    push_doubt(mut reasons, "PLACEMENT_CHANGED", is_moved)
+    push_doubt(mut reasons, "DIVISION_CHANGED", is_redivided)
+    push_doubt(mut reasons, "RELISTED", !entry.listed)
+    reasons
+}
+
+fn values_json(context: PlanContext, listing: CurrentListing, target: TargetRow) -> str {
+    let store = listing.store.clone()
+    let normalized = normalized_store_name(context.normalizer, store.name)
+    let head = "{\"name\":${std.json.encode(store.name)},\"normalized_name\":${std.json.encode(normalized)}"
+    let text = "\"address_line\":${std.json.encode(store.address)},\"country_code\":${std.json.encode(store.country_code)}"
+    let latitude = number_or_null(point_latitude(target.placement.point))
+    let longitude = number_or_null(point_longitude(target.placement.point))
+    let point = "\"latitude\":$latitude,\"longitude\":$longitude"
+    let origin = "\"location_origin\":${std.json.encode(target.placement.origin)}"
+    let hidden = "\"is_location_hidden\":${target.placement.is_hidden}"
+    let division = "\"city_code\":${optional_json(target.city_code)},\"ward_code\":${optional_json(target.ward_code)}"
+    let state = "\"row_hash\":\"${target.row_hash}\",\"status\":\"${target.status}\",\"listed\":true"
+    "$head,$text,$point,$origin,$hidden,$division,$state,\"observed\":${listing.observed_json}}"
+}
+
+fn revision_json(revision: Option<u64>) -> str {
+    let .Some(value) = revision else { return "null" }
+    "$value"
+}
+
+fn expected_json(context: PlanContext, prior: Option<BaselineEntry>) -> str {
+    let revision = revision_json(context.baseline_revision)
+    let .Some(entry) = prior else {
+        return "{\"baseline_revision\":$revision,\"listed\":null,\"row_hash\":null}"
+    }
+    let hash = std.json.encode(entry.row_hash)
+    "{\"baseline_revision\":$revision,\"listed\":${entry.listed},\"row_hash\":$hash}"
+}
+
+fn entity_json(prior: Option<BaselineEntry>) -> str {
+    let .Some(entry) = prior else { return "null" }
+    std.json.encode(entry.entity_key)
+}
+
+fn before_reference(prior: Option<BaselineEntry>) -> str {
+    let .Some(entry) = prior else { return "null" }
+    std.json.encode(entry.evidence_ref)
+}
+
+pub struct IntentParts {
+    pub kind: str
+    pub source_record_id: str
+    pub entity: str
+    pub expected: str
+    pub values: str
+    pub evidence: str
+    pub reasons: Vec<str>
+    pub decision_refs: Vec<str>
+}
+
+fn intent_body(parts: IntentParts) -> Intent {
+    let head = "\"kind\":\"${parts.kind}\",\"source_record_id\":${std.json.encode(parts.source_record_id)}"
+    let target = "\"entity_key\":${parts.entity},\"expected\":${parts.expected}"
+    let values = "\"values\":${parts.values},\"evidence\":${parts.evidence}"
+    let reasons = "\"reasons\":${std.json.encode(parts.reasons)}"
+    let decisions = "\"decision_refs\":${std.json.encode(parts.decision_refs)}"
+    Intent {
+        kind: parts.kind.clone(), source_record_id: parts.source_record_id.clone(),
+        body: "$head,$target,$values,$reasons,$decisions"
+    }
+}
+
+fn evidence_pair(before: str, after: str) -> str {
+    "{\"before\":$before,\"after\":$after}"
+}
+
+fn plan_listing(context: PlanContext, listing: CurrentListing, prior: Option<BaselineEntry>)
+    -> Option<IntentParts> {
+    let target = target_row(listing, prior)
+    let reasons: Vec<str> = ["NEW_LISTING"]
+    let kind = PLAN_CREATE.clone()
+    if prior is .Some(entry) {
+        reasons = update_reasons(target, entry)
+        kind = PLAN_UPDATE.clone()
+    }
+    if reasons.len() == 0 { return .None }
+    let after = std.json.encode(listing.evidence_ref)
+    .Some(IntentParts {
+        kind: kind, source_record_id: listing.store.source_record_id.clone(),
+        entity: entity_json(prior), expected: expected_json(context, prior),
+        values: values_json(context, listing, target),
+        evidence: evidence_pair(before_reference(prior), after), reasons: reasons,
+        decision_refs: []
+    })
+}
+
+fn plan_unlist(context: PlanContext, entry: BaselineEntry) -> IntentParts {
+    let prior: Option<BaselineEntry> = .Some(entry.clone())
+    IntentParts {
+        kind: PLAN_UNLIST, source_record_id: entry.observed.source_record_id.clone(),
+        entity: entity_json(prior), expected: expected_json(context, prior),
+        values: "{\"listed\":false}",
+        evidence: evidence_pair(before_reference(prior), "null"),
+        reasons: ["ABSENT_FROM_COMPLETE_SOURCE"], decision_refs: []
+    }
+}

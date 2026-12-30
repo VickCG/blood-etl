@@ -1,15 +1,18 @@
-"""Write src/transforms/unicode_table.blood from the Unicode data of this Python."""
+"""Write the Unicode tables of src/transforms from the Unicode data of this Python."""
 from pathlib import Path
 import unicodedata
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "src" / "transforms" / "unicode_table.blood"
+LETTER_TARGET = ROOT / "src" / "transforms" / "letter_table.blood"
 LATIN_BLOCKS = (range(0x00C0, 0x0250), range(0x1E00, 0x1F00))
 MARKS = range(0x0300, 0x0370)
 SINGLETON_MARKS = (0x0340, 0x0341, 0x0343, 0x0344)
 PAIRS_PER_LINE = 4
 CLASSES_PER_LINE = 6
 SINGLES_PER_LINE = 4
+RANGES_PER_LINE = 4
+CODE_SPACE = 0x110000
 
 
 def escape(code):
@@ -35,6 +38,25 @@ def table(name, entries, size):
     return f'const {name}: str = """\n{body}\n    """'
 
 
+def is_name_code(code):
+    return unicodedata.category(chr(code))[0] in "LN"
+
+
+def name_ranges():
+    starts = [code for code in range(CODE_SPACE)
+              if is_name_code(code) and (code == 0 or not is_name_code(code - 1))]
+    ends = [code for code in range(CODE_SPACE)
+            if is_name_code(code) and (code + 1 == CODE_SPACE or not is_name_code(code + 1))]
+    return [escape(start) + escape(end) for start, end in zip(starts, ends)]
+
+
+def write_letter_table():
+    ranges = name_ranges()
+    body = ["namespace etl", table("LETTER_AND_NUMBER_RANGES", ranges, RANGES_PER_LINE)]
+    LETTER_TARGET.write_text("\n\n".join(body) + "\n", encoding="utf-8")
+    print(f"{len(ranges)} letter and number ranges")
+
+
 def main():
     composites = [escape(code) + "".join(map(escape, parts)) for code, parts in pairs()]
     classes = [
@@ -54,6 +76,7 @@ def main():
     ]
     TARGET.write_text("\n\n".join(body) + "\n", encoding="utf-8")
     print(f"{len(composites)} compositions, {len(classes)} mark classes, {len(singles)} aliases")
+    write_letter_table()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,144 @@
+namespace etl
+
+const CLASS_ADDED: str = "ADDED"
+const CLASS_CHANGED: str = "CHANGED"
+const CLASS_MISSING: str = "MISSING"
+const CLASS_UNCHANGED: str = "UNCHANGED"
+const CLASS_CONFLICT: str = "CONFLICT"
+const CASE_CONFLICT: str = "SAME_KEY_CONFLICT"
+const CASE_REUSED_KEY: str = "REUSED_KEY_SUSPECT"
+const CASE_REOPENED: str = "REOPENED_CLOSED_LISTING"
+const REASON_RELISTED: str = "RELISTED"
+const REASON_INCOMPLETE_FEED: str = "INCOMPLETE_FEED"
+
+pub struct ChangeRules {
+    pub normalizer: Normalizer
+    pub fields: Vec<str>
+    pub coverage_is_complete: bool
+    pub flags_unshared_names: bool
+}
+
+pub struct KeyChange {
+    pub classification: str
+    pub formatting_only: bool
+    pub fields: Vec<str>
+    pub reasons: Vec<str>
+    pub case_reasons: Vec<str>
+}
+
+pub struct CurrentState {
+    pub listing: CurrentListing
+    pub is_conflicting: bool
+}
+
+fn key_change(classification: str) -> KeyChange {
+    KeyChange {
+        classification: classification.clone(), formatting_only: false, fields: [], reasons: [],
+        case_reasons: []
+    }
+}
+
+fn missing_key_change(rules: ChangeRules, prior: BaselineEntry) -> Option<KeyChange> {
+    if !prior.listed { return .None }
+    let change = key_change(CLASS_MISSING)
+    if !rules.coverage_is_complete { change.reasons.push(REASON_INCOMPLETE_FEED.clone()) }
+    .Some(change)
+}
+
+fn field_differs(name: str, before: Store, after: Store) -> bool {
+    match name {
+        "countryCode" => before.country_code != after.country_code,
+        "name" => before.name != after.name,
+        "address" => before.address != after.address,
+        "latitude" => before.latitude != after.latitude,
+        "longitude" => before.longitude != after.longitude,
+        _ => false,
+    }
+}
+
+fn division_differs(listing: CurrentListing, prior: BaselineEntry) -> bool {
+    if !listing.has_division { return false }
+    listing.city_code != prior.city_code || listing.ward_code != prior.ward_code
+}
+
+fn changed_fields(rules: ChangeRules, listing: CurrentListing, prior: BaselineEntry) -> Vec<str> {
+    let fields: Vec<str> = []
+    for index in 0..rules.fields.len() {
+        let name = rules.fields[index].clone()
+        let is_different = if name == "division" {
+            division_differs(listing, prior)
+        } else {
+            field_differs(name, prior.observed, listing.store)
+        }
+        if is_different { fields.push(name) }
+    }
+    fields
+}
+
+fn shares_no_name_word(normalizer: Normalizer, before: str, after: str) -> bool {
+    let first = word_set(fold_to_words(normalizer, before), 1)
+    let second = word_set(fold_to_words(normalizer, after), 1)
+    count_shared(first, second) == 0
+}
+
+fn is_reused_record(rules: ChangeRules, before: Store, after: Store) -> bool {
+    let normalizer = rules.normalizer
+    let is_renamed = before.name != after.name
+    if rules.flags_unshared_names && is_renamed {
+        if shares_no_name_word(normalizer, before.name, after.name) { return true }
+    }
+    search_key(normalizer, before.name) != search_key(normalizer, after.name)
+        && search_key(normalizer, before.address) != search_key(normalizer, after.address)
+}
+
+fn is_formatting_change(rules: ChangeRules, before: Store, after: Store) -> bool {
+    let normalizer = rules.normalizer
+    let is_same_name = search_key(normalizer, before.name) == search_key(normalizer, after.name)
+    let is_same_address =
+        search_key(normalizer, before.address) == search_key(normalizer, after.address)
+    let is_same_point = before.latitude == after.latitude && before.longitude == after.longitude
+    is_same_name && is_same_address && is_same_point && before.country_code == after.country_code
+}
+
+fn listed_key_change(rules: ChangeRules, listing: CurrentListing, prior: BaselineEntry)
+    -> KeyChange {
+    let fields = changed_fields(rules, listing, prior)
+    if fields.len() == 0 { return key_change(CLASS_UNCHANGED) }
+    let change = key_change(CLASS_CHANGED)
+    change.formatting_only = is_formatting_change(rules, prior.observed, listing.store)
+    change.fields = fields
+    change
+}
+
+fn relisted_key_change(prior: BaselineEntry) -> KeyChange {
+    let change = key_change(CLASS_ADDED)
+    change.reasons.push(REASON_RELISTED.clone())
+    if prior.status == STATUS_CLOSED { change.case_reasons.push(CASE_REOPENED.clone()) }
+    change
+}
+
+fn known_key_change(rules: ChangeRules, listing: CurrentListing, prior: BaselineEntry)
+    -> KeyChange {
+    let change = if prior.listed {
+        listed_key_change(rules, listing, prior)
+    } else {
+        relisted_key_change(prior)
+    }
+    if is_reused_record(rules, prior.observed, listing.store) {
+        change.case_reasons.push(CASE_REUSED_KEY.clone())
+    }
+    change
+}
+
+fn conflict_key_change() -> KeyChange {
+    let change = key_change(CLASS_CONFLICT)
+    change.case_reasons.push(CASE_CONFLICT.clone())
+    change
+}
+
+fn classify_current(rules: ChangeRules, current: CurrentState, prior: Option<BaselineEntry>)
+    -> KeyChange {
+    if current.is_conflicting { return conflict_key_change() }
+    let .Some(known) = prior else { return key_change(CLASS_ADDED) }
+    known_key_change(rules, current.listing, known)
+}

@@ -41,13 +41,14 @@ fn sample_rows(input: std.os.Fd, mut ingest: Ingest, limit: u64)
     }
 }
 
-fn sample_source(path: str, setup: IngestSetup, limit: u64)
+fn sample_source(path: str, move setup: IngestSetup, limit: u64)
     -> Ingest needs { std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
     let input = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move input)
+    let mapping = setup.mapping.clone()
     let ingest = new_ingest(setup, new_checkpoint("", 0))
-    ingest.reader = open_source(input, setup.mapping, 0)?
+    ingest.reader = open_source(input, mapping, 0)?
     sample_rows(input, mut ingest, limit)?
     ingest
 }

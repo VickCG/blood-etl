@@ -1,0 +1,134 @@
+namespace etl
+
+const MAX_KEY_VERSIONS: u64 = 1000
+
+pub struct CurrentGroup {
+    pub group: Group
+    pub state: CurrentState
+    pub versions: Vec<str>
+}
+
+fn add_decision(mut index: Map<str, Vec<ActiveDecision>>, row: DecisionRow) {
+    let known: Vec<ActiveDecision> = []
+    if index.lookup(row.subject) is .Some(found) { known = found.clone() }
+    known.push(ActiveDecision {
+        id: row.id.clone(), fingerprint: row.fingerprint.clone(), verdict: row.verdict.clone(),
+        reasons: row.reasons.clone()
+    })
+    let _ = index.put(row.subject.clone(), known)
+}
+
+fn take_decision(identity: DeliveryIdentity, line: str, mut index: Map<str, Vec<ActiveDecision>>)
+    fails { DeliveryRefused } {
+    let row = parse_decision_row(line)?
+    if row.workspace_id != identity.workspace_id || row.source_id != identity.source_id {
+        fail DeliveryRefused { code: "E_DECISION_SCOPE" }
+    }
+    if row.revoked { return }
+    add_decision(mut index, row)
+}
+
+fn load_decisions(job: PolicyJob)
+    -> Map<str, Vec<ActiveDecision>> needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    let index: Map<str, Vec<ActiveDecision>> = std.Map.new()
+    let .Some(decisions) = job.decisions else { return index }
+    if decisions.bound.bytes > MAX_DECISION_INDEX_BYTES { fail DeliveryRefused { code: "E_LIMIT" } }
+    let path = "${job.directory}/${decisions.bound.file.path}"
+    let input = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move input)
+    let cursor = new_cursor(0)
+
+    while next_record(input, mut cursor, "jsonl")? is .Some(line) {
+        take_decision(job.identity, line, mut index)?
+    }
+    index
+}
+
+fn apply_division(mut listing: CurrentListing, division: std.json.DocNode) {
+    listing.has_division = true
+    let status = member_text(division, "status")
+    if status == "city" { listing.city_code = member_text(division, "code") }
+    if status != "ward" { return }
+    listing.ward_code = member_text(division, "code")
+    listing.city_code = member_text(division, "parent")
+}
+
+fn parse_listing(record: str) -> CurrentListing fails { DeliveryRefused } {
+    let parsed: Option<std.json.Doc> = try std.json.Doc.parse(record)
+    let .Some(document) = parsed else { fail DeliveryRefused { code: "E_STATE" } }
+    let root = document.root()
+    let candidate = member_node(root, "candidate")?
+    let found: Option<Store> = try validate_store(contract_columns(candidate))
+    let .Some(store) = found else { fail DeliveryRefused { code: "E_STATE" } }
+    let listing = CurrentListing {
+        store: store, evidence_ref: member_text(root, "evidenceRef"),
+        observed_json: std.text.from_utf8_lossy(candidate.raw_bytes()),
+        has_division: false, city_code: "", ward_code: ""
+    }
+    if root.get("division") is .Some(division) { apply_division(mut listing, division) }
+    listing
+}
+
+fn distinct_versions(seen: Map<str, bool>) -> Vec<str> fails { DeliveryRefused } {
+    if seen.len() > MAX_KEY_VERSIONS { fail DeliveryRefused { code: "E_LIMIT" } }
+    let keys = seen.keys_view()
+    let versions: Vec<str> = []
+    for index in 0..keys.len() { versions.push(keys[index].clone()) }
+    versions.sort()
+    versions
+}
+
+fn take_listing_group(input: std.os.Fd, mut side: SortedSide, mut writers: ProcessingWriters)
+    -> CurrentGroup needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    let .Some(head) = side.head else { fail DeliveryRefused { code: "E_STATE" } }
+    let key = head.key.clone()
+    let listing = parse_listing(head.record)?
+    let group = Group { first: parse_view(head.record)?, members: 1, conflict: .None }
+    let seen: Map<str, bool> = std.Map.new()
+    seen.put(text_digest(group.first.candidate), true)
+    advance_side(input, mut side)?
+
+    while side_has_key(side, key) {
+        let view = parse_side_view(side)?
+        seen.put(text_digest(view.candidate), true)
+        add_member(mut group, view, mut writers.duplicates)?
+        flush_full_stream(mut writers.duplicates, mut writers.entries)?
+        advance_side(input, mut side)?
+    }
+    let is_conflicting = group.conflict is .Some(_)
+    CurrentGroup {
+        group: group, state: CurrentState { listing: listing, is_conflicting: is_conflicting },
+        versions: distinct_versions(seen)?
+    }
+}
+
+fn take_baseline_entry(input: std.os.Fd, mut side: SortedSide)
+    -> BaselineEntry needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    let .Some(head) = side.head else { fail DeliveryRefused { code: "E_STATE" } }
+    let key = head.key.clone()
+    let entry = parse_baseline_entry(head.record)?
+    advance_side(input, mut side)?
+    if side_has_key(side, key) { fail baseline_invalid() }
+    entry
+}
+
+fn sort_baseline_entries(job: PolicyJob, mut sorter: Sorter)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    let .Some(baseline) = job.baseline else { return }
+    let path = "${job.directory}/${baseline.bound.file.path}"
+    let input = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move input)
+    let cursor = new_cursor(0)
+    let position: u64 = 0
+
+    while next_record(input, mut cursor, "jsonl")? is .Some(record) {
+        position += 1
+        let entry = parse_baseline_entry(record)?
+        if entry.revision != baseline.revision { fail baseline_invalid() }
+        push_sorted(mut sorter, sort_line(entry.observed.source_record_id, position, record))?
+    }
+}

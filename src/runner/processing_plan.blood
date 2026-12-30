@@ -1,0 +1,60 @@
+namespace etl
+
+const OPERATION_DIGITS: u64 = 6
+
+fn operation_id(number: u64) -> str {
+    let digits = "$number"
+    let text = "op-"
+    for index in std.text.len(digits)..OPERATION_DIGITS { std.text.push(mut text, "0") }
+    std.text.push(mut text, digits)
+    text
+}
+
+fn count_operation(mut totals: OperationTotals, kind: str) -> u64 {
+    match kind {
+        "create" => { totals.create += 1 }
+        "update" => { totals.update += 1 }
+        _ => { totals.unlist += 1 }
+    }
+    totals.create + totals.update + totals.unlist
+}
+
+fn push_intent(mut run: Processing, parts: IntentParts)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let number = count_operation(mut run.totals.operations, parts.kind)
+    let intent = intent_body(parts)
+    let line = "{\"operation_id\":\"${operation_id(number)}\",${intent.body}}"
+    push_stream_line(mut run.writers.planned, line)?
+    flush_full_stream(mut run.writers.planned, mut run.writers.planned_entries)?
+}
+
+fn plan_current(mut run: Processing, entity: KeyRecord, outcome: KeyOutcome)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    if outcome.verdict.verdict != VERDICT_APPROVE { return }
+    let .Some(current) = entity.current else { return }
+    if current.state.is_conflicting { return }
+    let planned = plan_listing(run.context.plan, current.state.listing, entity.prior)
+    let .Some(parts) = planned else { return }
+    parts.decision_refs = outcome.verdict.decision_refs.clone()
+    push_intent(mut run, parts)?
+}
+
+fn plan_missing(mut run: Processing, entity: KeyRecord)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    if entity.current is .Some(_) || !run.context.changes.coverage_is_complete { return }
+    let .Some(prior) = entity.prior else { return }
+    if !prior.listed { return }
+    let parts = plan_unlist(run.context.plan, prior)
+    push_intent(mut run, parts)?
+}
+
+fn plan_key(mut run: Processing, entity: KeyRecord, outcome: KeyOutcome)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    plan_current(mut run, entity, outcome)?
+    plan_missing(mut run, entity)?
+}
+
+test "operation identifiers keep a stable width" {
+    assert operation_id(1) == "op-000001"
+    assert operation_id(1234567) == "op-1234567"
+}

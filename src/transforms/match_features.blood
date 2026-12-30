@@ -1,0 +1,259 @@
+namespace etl
+
+const FULLWIDTH_FIRST_CODE: u32 = 65_281
+const FULLWIDTH_LAST_CODE: u32 = 65_374
+const FULLWIDTH_OFFSET: u32 = 65_248
+const BRAND_WORDS: u64 = 2
+const REGION_WORDS: u64 = 2
+const STREET_WORDS: u64 = 2
+const MIN_TOKEN_LENGTH: u64 = 2
+const LOWER_A_BYTE: u8 = 97
+const LOWER_Z_BYTE: u8 = 122
+const SPACE_BYTE: u8 = 32
+const FIRST_LAYOUT_BYTE: u8 = 9
+const LAST_LAYOUT_BYTE: u8 = 13
+
+pub struct StoreText {
+    pub id: str
+    pub name: str
+    pub address: str
+    pub latitude: Option<str>
+    pub longitude: Option<str>
+}
+
+pub struct MatchFeatures {
+    pub id: str
+    pub name: str
+    pub address: str
+    pub name_words: Vec<str>
+    pub address_words: Vec<str>
+    pub house_number: str
+    pub units: str
+    pub brand_block: str
+    pub street_block: str
+    pub latitude: Option<str>
+    pub longitude: Option<str>
+}
+
+pub struct Matcher {
+    pub normalizer: Normalizer
+    pub rules: MatchingRules
+}
+
+fn new_matcher(rules: MatchingRules) -> Matcher {
+    Matcher { normalizer: new_normalizer(), rules: rules.clone() }
+}
+
+fn lower_plain(normalizer: Normalizer, text: str) -> str {
+    std.text.lower(strip_accents(normalizer, text))
+}
+
+fn is_plain_word_code(code: u32) -> bool {
+    if code >= 48 && code <= 57 { return true }
+    code >= 97 && code <= 122
+}
+
+fn fold_to_words(normalizer: Normalizer, text: str) -> Vec<str> {
+    let codes = code_points(lower_plain(normalizer, text))
+    let words: Vec<str> = []
+    let word = ""
+    for index in 0..codes.len() {
+        if is_plain_word_code(codes[index]) {
+            std.text.push_scalar(mut word, codes[index])
+            continue
+        }
+        if word != "" { words.push(word.clone()) }
+        word = ""
+    }
+    if word != "" { words.push(word) }
+    words
+}
+
+fn narrow_width(text: str) -> str {
+    let codes = code_points(text)
+    let narrowed = ""
+    for index in 0..codes.len() {
+        let code = codes[index]
+        let is_fullwidth = code >= FULLWIDTH_FIRST_CODE && code <= FULLWIDTH_LAST_CODE
+        let kept = if is_fullwidth { code - FULLWIDTH_OFFSET } else { code }
+        std.text.push_scalar(mut narrowed, kept)
+    }
+    narrowed
+}
+
+fn rewrite_of(rewrites: Vec<WordRewrite>, word: str) -> Option<str> {
+    for index in 0..rewrites.len() {
+        if rewrites[index].written == word { return .Some(rewrites[index].expanded.clone()) }
+    }
+    .None
+}
+
+fn numbered_expansion(rules: AddressRules, word: str) -> Option<str> {
+    for index in 0..rules.numbered_prefixes.len() {
+        let prefix = rules.numbered_prefixes[index].written.clone()
+        if !std.text.starts_with(word, prefix) { continue }
+        let number = word[std.text.len(prefix)..std.text.len(word)].clone()
+        if is_digits(number) && std.text.len(number) <= 2 {
+            return .Some("${rules.numbered_prefixes[index].expanded} $number")
+        }
+    }
+    .None
+}
+
+fn expand_word(rules: AddressRules, word: str) -> str {
+    if numbered_expansion(rules, word) is .Some(numbered) { return numbered }
+    rewrite_of(rules.abbreviations, word) ?? word.clone()
+}
+
+fn address_words(matcher: Matcher, address: str) -> Vec<str> {
+    let folded = fold_to_words(matcher.normalizer, narrow_width(address))
+    let words: Vec<str> = []
+    for index in 0..folded.len() {
+        let expanded = expand_word(matcher.rules.address, folded[index])
+        if expanded != "" { push_words(mut words, expanded) }
+    }
+    words
+}
+
+fn push_words(mut words: Vec<str>, text: str) {
+    let parts = words_of(text)
+    for index in 0..parts.len() { words.push(parts[index].clone()) }
+}
+
+fn digits_end(text: str, from: u64) -> u64 {
+    let at = from
+    while at < std.text.len(text) && std.text.is_ascii_digit(std.text.byte(text, at)) { at += 1 }
+    at
+}
+
+fn is_lower_letter(text: str, at: u64) -> bool {
+    if at >= std.text.len(text) { return false }
+    let byte = std.text.byte(text, at)
+    byte >= LOWER_A_BYTE && byte <= LOWER_Z_BYTE
+}
+
+fn number_part_end(text: str, from: u64) -> u64 {
+    let after_digits = digits_end(text, from)
+    if after_digits == from { return from }
+    if is_lower_letter(text, after_digits) { return after_digits + 1 }
+    after_digits
+}
+
+fn slashed_number_end(text: str, from: u64) -> u64 {
+    let end = number_part_end(text, from)
+    if end == from { return from }
+    while end < std.text.len(text) && std.text.byte(text, end) == SLASH_BYTE {
+        let next = number_part_end(text, end + 1)
+        if next == end + 1 { break }
+        end = next
+    }
+    end
+}
+
+fn after_house_word(rules: AddressRules, plain: str) -> u64 {
+    let start = skip_spaces(plain, 0)
+    for index in 0..rules.house_number_words.len() {
+        let word = rules.house_number_words[index].clone()
+        if !std.text.starts_with(plain[start..std.text.len(plain)], word) { continue }
+        let after = start + std.text.len(word)
+        let next = skip_spaces(plain, after)
+        if next > after { return next }
+    }
+    start
+}
+
+fn is_space_byte(byte: u8) -> bool {
+    byte == SPACE_BYTE || (byte >= FIRST_LAYOUT_BYTE && byte <= LAST_LAYOUT_BYTE)
+}
+
+fn skip_spaces(text: str, from: u64) -> u64 {
+    let at = from
+    while at < std.text.len(text) && is_space_byte(std.text.byte(text, at)) { at += 1 }
+    at
+}
+
+fn house_number_of(rules: AddressRules, plain: str) -> str {
+    let start = after_house_word(rules, plain)
+    let end = slashed_number_end(plain, start)
+    plain[start..end].clone()
+}
+
+fn street_of(matcher: Matcher, plain: str, house_number: str) -> str {
+    let pieces = std.text.split(plain, house_number)
+    if pieces.len() < 2 { return "" }
+    let rest = pieces[1].clone()
+    let street = std.text.split(rest, ",")[0].clone()
+    let words = fold_to_words(matcher.normalizer, street)
+    let kept = if words.len() < STREET_WORDS { words.len() } else { STREET_WORDS }
+    join_words(words, 0, kept)
+}
+
+fn is_unit_code(word: str) -> bool {
+    let length = std.text.len(word)
+    let start: u64 = if is_lower_letter(word, 0) { 1 } else { 0 }
+    let end = digits_end(word, start)
+    if end == start { return false }
+    if end == length { return true }
+    end + 1 == length && is_lower_letter(word, end)
+}
+
+fn unit_word_width(words: Vec<str>, at: u64, unit_word: str) -> u64 {
+    let parts = words_of(unit_word)
+    if at + parts.len() >= words.len() { return 0 }
+    if join_words(words, at, at + parts.len()) != unit_word { return 0 }
+    if !is_unit_code(words[at + parts.len()]) { return 0 }
+    parts.len() + 1
+}
+
+fn unit_at(rules: AddressRules, words: Vec<str>, at: u64) -> u64 {
+    for index in 0..rules.unit_words.len() {
+        let width = unit_word_width(words, at, rules.unit_words[index])
+        if width > 0 { return width }
+    }
+    0
+}
+
+fn units_of(matcher: Matcher, address: str) -> str {
+    let words = fold_to_words(matcher.normalizer, address)
+    let units: Vec<str> = []
+    let at: u64 = 0
+    while at < words.len() {
+        let width = unit_at(matcher.rules.address, words, at)
+        if width == 0 {
+            at += 1
+            continue
+        }
+        units.push(join_words(words, at, at + width))
+        at += width
+    }
+    std.text.join(units, "|")
+}
+
+fn first_words(words: Vec<str>, count: u64) -> str {
+    let kept = if words.len() < count { words.len() } else { count }
+    join_words(words, 0, kept)
+}
+
+fn last_words(words: Vec<str>, count: u64) -> str {
+    let start = if words.len() < count { 0 } else { words.len() - count }
+    join_words(words, start, words.len())
+}
+
+fn describe_store(matcher: Matcher, store: StoreText) -> MatchFeatures {
+    let plain = lower_plain(matcher.normalizer, store.address)
+    let house_number = house_number_of(matcher.rules.address, plain)
+    let words = address_words(matcher, store.address)
+    let names = fold_to_words(matcher.normalizer, store.name)
+    let region_words = last_words(words, REGION_WORDS)
+    let brand = first_words(names, BRAND_WORDS)
+    let street = if house_number == "" { "" } else { street_of(matcher, plain, house_number) }
+    let brand_block = if brand == "" || region_words == "" { "" } else { "brand:$brand:$region_words" }
+    let street_block = if street == "" { "" } else { "street:$house_number:$street" }
+    MatchFeatures {
+        id: store.id.clone(), name: store.name.clone(), address: store.address.clone(),
+        name_words: names, address_words: words, house_number: house_number,
+        units: units_of(matcher, store.address), brand_block: brand_block,
+        street_block: street_block, latitude: store.latitude.clone(),
+        longitude: store.longitude.clone()
+    }
+}

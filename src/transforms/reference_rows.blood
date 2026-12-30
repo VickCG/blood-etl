@@ -1,0 +1,131 @@
+namespace etl
+
+const CURRENT_STATE: str = "current"
+const FORMER_STATE: str = "former"
+
+pub struct DivisionRow {
+    pub is_former: bool
+    pub level: str
+    pub code: str
+    pub name: str
+    pub kind: str
+    pub city_code: str
+    pub parent_code: str
+    pub aliases: Vec<str>
+    pub successors: Vec<str>
+}
+
+pub struct AliasRow {
+    pub city_code: str
+    pub alias: str
+}
+
+pub struct ReferenceRows {
+    pub divisions: Vec<DivisionRow>
+    pub aliases: Vec<AliasRow>
+}
+
+fn reference_schema() -> DeliveryRefused { DeliveryRefused { code: "E_REFERENCE_SCHEMA" } }
+
+fn reference_text(node: std.json.DocNode, key: str) -> str fails { DeliveryRefused } {
+    let .Some(member) = node.get(key) else { fail reference_schema() }
+    let .Some(text) = member.as_str() else { fail reference_schema() }
+    text.clone()
+}
+
+fn reference_codes(node: std.json.DocNode, key: str) -> Vec<str> fails { DeliveryRefused } {
+    let .Some(list) = node.get(key) else { fail reference_schema() }
+    if !list.is_array() { fail reference_schema() }
+    let values: Vec<str> = []
+    for index in 0..list.len() {
+        let .Some(item) = list.at(index) else { fail reference_schema() }
+        let .Some(text) = item.as_str() else { fail reference_schema() }
+        values.push(text.clone())
+    }
+    values
+}
+
+fn require_code(value: str) -> str fails { DeliveryRefused } {
+    if !is_delivery_code(value) { fail reference_schema() }
+    value.clone()
+}
+
+fn is_delivery_code(value: str) -> bool {
+    let length = std.text.len(value)
+    if length == 0 || length > MAX_IDENTIFIER_BYTES { return false }
+    for index in 0..length {
+        let byte = std.text.byte(value, index)
+        if std.text.is_ascii_alnum(byte) || byte == DASH_BYTE { continue }
+        if byte != UNDERSCORE_BYTE && byte != DOT_BYTE { return false }
+    }
+    true
+}
+
+fn require_members(node: std.json.DocNode, allowed: Vec<str>) fails { DeliveryRefused } {
+    let checked: Option<()> = try check_keys(node, allowed)
+    if checked is .None { fail reference_schema() }
+}
+
+fn parent_code_of(node: std.json.DocNode) -> str fails { DeliveryRefused } {
+    let .Some(parent) = node.get("parentCode") else { fail reference_schema() }
+    if parent.is_null() { return "" }
+    require_code(reference_text(node, "parentCode")?)?
+}
+
+fn parse_former_row(node: std.json.DocNode) -> DivisionRow fails { DeliveryRefused } {
+    require_members(node, [
+        "state", "level", "code", "name", "kind", "aliases", "parentCode", "cityCode",
+        "successorWardCodes"
+    ])?
+    let level = reference_text(node, "level")?
+    if level != "province" && level != "district" && level != "ward" { fail reference_schema() }
+    DivisionRow {
+        is_former: true, level: level, code: require_code(reference_text(node, "code")?)?,
+        name: reference_text(node, "name")?, kind: reference_text(node, "kind")?,
+        city_code: require_code(reference_text(node, "cityCode")?)?,
+        parent_code: parent_code_of(node)?, aliases: reference_codes(node, "aliases")?,
+        successors: reference_codes(node, "successorWardCodes")?
+    }
+}
+
+fn current_city_code(node: std.json.DocNode, level: str) -> str fails { DeliveryRefused } {
+    if level == "city" {
+        require_members(node, ["level", "state", "code", "name", "kind"])?
+        return require_code(reference_text(node, "code")?)?
+    }
+    require_members(node, ["level", "state", "code", "name", "kind", "cityCode"])?
+    require_code(reference_text(node, "cityCode")?)?
+}
+
+fn parse_current_row(node: std.json.DocNode) -> DivisionRow fails { DeliveryRefused } {
+    let level = reference_text(node, "level")?
+    if level != "city" && level != "ward" { fail reference_schema() }
+    let city_code = current_city_code(node, level)?
+    DivisionRow {
+        is_former: false, level: level, code: require_code(reference_text(node, "code")?)?,
+        name: reference_text(node, "name")?, kind: reference_text(node, "kind")?,
+        city_code: city_code, parent_code: "", aliases: [], successors: []
+    }
+}
+
+fn parse_division_row(line: str) -> DivisionRow fails { DeliveryRefused } {
+    let parsed: Option<std.json.Doc> = try std.json.Doc.parse(line)
+    let .Some(document) = parsed else { fail reference_schema() }
+    let node = document.root()
+    if !node.is_object() { fail reference_schema() }
+    let state = reference_text(node, "state")?
+    if state == CURRENT_STATE { return parse_current_row(node)? }
+    if state != FORMER_STATE { fail reference_schema() }
+    parse_former_row(node)?
+}
+
+fn parse_alias_row(line: str) -> AliasRow fails { DeliveryRefused } {
+    let parsed: Option<std.json.Doc> = try std.json.Doc.parse(line)
+    let .Some(document) = parsed else { fail reference_schema() }
+    let node = document.root()
+    require_members(node, ["cityCode", "alias"])?
+    AliasRow {
+        city_code: require_code(reference_text(node, "cityCode")?)?,
+        alias: reference_text(node, "alias")?
+    }
+}

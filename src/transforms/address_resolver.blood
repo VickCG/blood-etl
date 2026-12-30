@@ -1,0 +1,204 @@
+namespace etl
+
+const STATUS_WARD: str = "ward"
+const STATUS_CITY: str = "city"
+const STATUS_AMBIGUOUS: str = "ambiguous"
+const STATUS_UNRESOLVED: str = "unresolved"
+
+pub struct Area {
+    pub city: str
+    pub province: str
+    pub districts: Vec<u64>
+    pub index: u64
+    pub city_written: str
+    pub district_written: str
+}
+
+pub struct WardHit {
+    pub wards: Vec<str>
+    pub written: str
+}
+
+pub struct Resolution {
+    pub status: str
+    pub city: str
+    pub ward: str
+    pub candidates: Vec<str>
+    pub city_written: str
+    pub district_written: str
+    pub ward_written: str
+}
+
+fn unresolved_resolution(status: str) -> Resolution {
+    Resolution {
+        status: status.clone(), city: "", ward: "", candidates: [], city_written: "",
+        district_written: "", ward_written: ""
+    }
+}
+
+fn area_of_city(city: CityFound) -> Area {
+    Area {
+        city: city.city.clone(), province: city.province.clone(), districts: [], index: city.index,
+        city_written: city.written.clone(), district_written: ""
+    }
+}
+
+fn join_district(mut area: Area, district: DistrictFound) {
+    area.districts = district.districts.clone()
+    area.district_written = district.written.clone()
+    if district.index < area.index { area.index = district.index }
+}
+
+fn combine_area(city: Option<CityFound>, district: Option<DistrictFound>) -> Option<Area> {
+    if city is .Some(found) {
+        let area = area_of_city(found)
+        if district is .Some(match_found) { join_district(mut area, match_found) }
+        return .Some(area)
+    }
+    let .Some(match_found) = district else { return .None }
+    .Some(Area {
+        city: match_found.city.clone(), province: "", districts: match_found.districts.clone(),
+        index: match_found.index, city_written: "",
+        district_written: match_found.written.clone()
+    })
+}
+
+fn push_unique(mut codes: Vec<str>, mut seen: Map<str, bool>, code: str) {
+    if seen.contains_str(code) { return }
+    seen.insert(code.clone(), true)
+    codes.push(code.clone())
+}
+
+fn push_successors(directory: Directory, unit: u64, mut into: CodeSet) {
+    let successors = directory.units[unit].successors.clone()
+    for index in 0..successors.len() {
+        push_unique(mut into.codes, mut into.seen, successors[index])
+    }
+}
+
+pub struct CodeSet {
+    pub codes: Vec<str>
+    pub seen: Map<str, bool>
+}
+
+fn successors_of(directory: Directory, units: Vec<u64>) -> Vec<str> {
+    let found = CodeSet { codes: [], seen: std.Map.new() }
+    for index in 0..units.len() { push_successors(directory, units[index], mut found) }
+    found.codes.clone()
+}
+
+fn codes_of(directory: Directory, units: Vec<u64>) -> Vec<str> {
+    let codes: Vec<str> = []
+    for index in 0..units.len() { codes.push(directory.units[units[index]].code.clone()) }
+    codes
+}
+
+fn wards_in_city(directory: Directory, area: Area, segment: AddressSegment) -> Vec<str> {
+    let current = find_units(directory, ward_scope(area.city), segment.readings)
+    if current.len() > 0 || !segment.is_ward { return codes_of(directory, current) }
+    let former = find_units(directory, former_ward_scope(area.city), segment.readings)
+    successors_of(directory, prefer_province(directory, former, area.province))
+}
+
+fn push_district_wards(directory: Directory, look: WardLook, mut found: Vec<u64>) {
+    let units = find_units(directory, district_ward_scope(look.district), look.readings)
+    for index in 0..units.len() { found.push(units[index]) }
+}
+
+pub struct WardLook {
+    pub district: u64
+    pub readings: Vec<NameReading>
+}
+
+fn former_district_wards(directory: Directory, area: Area, segment: AddressSegment) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for index in 0..area.districts.len() {
+        let look = WardLook { district: area.districts[index], readings: segment.readings.clone() }
+        push_district_wards(directory, look, mut found)
+    }
+    found
+}
+
+fn comes_from_district(directory: Directory, area: Area, ward: str) -> bool {
+    for index in 0..area.districts.len() {
+        if directory.reachable.contains_str("${area.districts[index]}|$ward") { return true }
+    }
+    false
+}
+
+fn wards_in_districts(directory: Directory, area: Area, segment: AddressSegment) -> Vec<str> {
+    let former = former_district_wards(directory, area, segment)
+    if former.len() > 0 { return successors_of(directory, former) }
+    let current = codes_of(directory, find_units(directory, ward_scope(area.city), segment.readings))
+    let reachable: Vec<str> = []
+    for index in 0..current.len() {
+        if comes_from_district(directory, area, current[index]) { reachable.push(current[index].clone()) }
+    }
+    reachable
+}
+
+fn empty_hit() -> WardHit { WardHit { wards: [], written: "" } }
+
+pub struct WardRead {
+    pub area: Area
+    pub segments: Vec<AddressSegment>
+}
+
+fn city_hit(directory: Directory, read: WardRead, at: u64) -> WardHit {
+    if at == ABSENT_INDEX { return empty_hit() }
+    let segment = read.segments[at].clone()
+    let wards = wards_in_city(directory, read.area, segment)
+    if wards.len() == 0 { return empty_hit() }
+    WardHit { wards: wards, written: segment.written.clone() }
+}
+
+fn district_hit(directory: Directory, read: WardRead, at: u64) -> WardHit {
+    if at != ABSENT_INDEX {
+        let segment = read.segments[at].clone()
+        let wards = wards_in_districts(directory, read.area, segment)
+        if wards.len() > 0 { return WardHit { wards: wards, written: segment.written.clone() } }
+    }
+    WardHit { wards: successors_of(directory, read.area.districts), written: "" }
+}
+
+fn find_ward(directory: Directory, read: WardRead) -> WardHit {
+    let written_as_ward = last_ward_segment(read.segments)
+    let beside_area = if read.area.index == 0 { ABSENT_INDEX } else { read.area.index - 1 }
+    if read.area.districts.len() == 0 {
+        let beside = city_hit(directory, read, beside_area)
+        if beside.wards.len() > 0 { return beside }
+        return city_hit(directory, read, written_as_ward)
+    }
+    let chosen = if written_as_ward == ABSENT_INDEX { beside_area } else { written_as_ward }
+    district_hit(directory, read, chosen)
+}
+
+fn located_resolution(area: Area, hit: WardHit) -> Resolution {
+    let resolution = unresolved_resolution(STATUS_CITY)
+    resolution.city = area.city.clone()
+    resolution.city_written = area.city_written.clone()
+    resolution.district_written = area.district_written.clone()
+    resolution.ward_written = hit.written.clone()
+    if hit.wards.len() == 1 {
+        resolution.status = STATUS_WARD.clone()
+        resolution.ward = hit.wards[0].clone()
+        return resolution
+    }
+    if hit.wards.len() > 1 { resolution.status = STATUS_AMBIGUOUS.clone() }
+    resolution.candidates = hit.wards.clone()
+    resolution
+}
+
+fn resolve_address(directory: Directory, address: str) -> Resolution {
+    let segments = read_address_segments(directory, address)
+    let cities = find_city(directory, segments)
+    let filter = district_filter(cities.found, segments)
+    let districts = find_districts(directory, segments, filter)
+    let .Some(area) = combine_area(cities.found, districts.found) else {
+        let is_ambiguous = cities.is_ambiguous || districts.is_ambiguous
+        let status = if is_ambiguous { STATUS_AMBIGUOUS } else { STATUS_UNRESOLVED }
+        return unresolved_resolution(status)
+    }
+    let read = WardRead { area: area.clone(), segments: segments.clone() }
+    located_resolution(area, find_ward(directory, read))
+}

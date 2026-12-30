@@ -97,7 +97,7 @@ fn is_metadata_temporary(name: str) -> bool {
 
 fn is_stream_name(name: str) -> bool {
     name == "candidates" || name == "rejected" || name == "duplicates"
-        || name == "changes" || name == "review"
+        || name == "changes" || name == "review" || name == "matches" || name == "ready"
 }
 
 fn remove_stale_metadata(root: str)

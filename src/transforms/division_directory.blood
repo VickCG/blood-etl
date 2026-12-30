@@ -1,0 +1,140 @@
+namespace etl
+
+const DASH_CODE: u32 = 45
+
+pub struct NamedUnit {
+    pub kind: str
+    pub unit: u64
+}
+
+pub struct DivisionUnit {
+    pub city: str
+    pub province: str
+    pub code: str
+    pub successors: Vec<str>
+}
+
+pub struct Directory {
+    pub names: PlaceNames
+    pub entries: Vec<NamedUnit>
+    pub units: Vec<DivisionUnit>
+    pub exact: Map<str, Vec<u64>>
+    pub folded: Map<str, Vec<u64>>
+    pub reachable: Map<str, bool>
+    pub hyphenated: Map<str, bool>
+}
+
+pub struct NameScope {
+    pub key: str
+    pub level: DivisionLevel
+}
+
+pub struct UnitName {
+    pub name: str
+    pub kind: str
+    pub unit: u64
+}
+
+fn level_rank(level: DivisionLevel) -> u64 {
+    match level {
+        .City => 0,
+        .District => 1,
+        .Ward => 2,
+    }
+}
+
+fn city_scope() -> NameScope { NameScope { key: "c", level: .City } }
+
+fn district_scope() -> NameScope { NameScope { key: "d", level: .District } }
+
+fn ward_scope(city: str) -> NameScope { NameScope { key: "w$city", level: .Ward } }
+
+fn former_ward_scope(city: str) -> NameScope { NameScope { key: "f$city", level: .Ward } }
+
+fn district_ward_scope(unit: u64) -> NameScope { NameScope { key: "x$unit", level: .Ward } }
+
+fn append_position(mut index: Map<str, Vec<u64>>, key: str, position: u64) {
+    let positions = index.lookup(key) ?? []
+    positions.push(position)
+    index.insert(key.clone(), positions)
+}
+
+fn add_name(mut directory: Directory, scope: str, named: UnitName) {
+    let canonical = canonicalize_name(directory.names, named.name)
+    let position = directory.entries.len()
+    directory.entries.push(NamedUnit { kind: named.kind.clone(), unit: named.unit })
+    append_position(mut directory.exact, "$scope|$canonical", position)
+    let folded = fold_name(directory.names, canonical)
+    append_position(mut directory.folded, "$scope|$folded", position)
+}
+
+fn typed_alias(names: PlaceNames, alias: str, level: DivisionLevel) -> Option<NameReading> {
+    let readings = read_division_name(names, alias)
+    for index in 0..readings.len() {
+        let .Some(found) = readings[index].level else { continue }
+        if level_rank(found) == level_rank(level) { return .Some(readings[index].clone()) }
+    }
+    .None
+}
+
+fn add_alias(mut directory: Directory, scope: NameScope, alias: UnitName) {
+    let typed = typed_alias(directory.names, alias.name, scope.level)
+    let named = match typed {
+        .Some(reading) => UnitName { name: reading.name.clone(), kind: reading.kind.clone(), unit: alias.unit },
+        .None => UnitName { name: alias.name.clone(), kind: "", unit: alias.unit },
+    }
+    add_name(mut directory, scope.key, named)
+}
+
+fn add_aliases(mut directory: Directory, scope: NameScope, row: AliasedUnit) {
+    for index in 0..row.aliases.len() {
+        let alias = UnitName { name: row.aliases[index].clone(), kind: "", unit: row.unit }
+        add_alias(mut directory, scope, alias)
+    }
+}
+
+pub struct AliasedUnit {
+    pub aliases: Vec<str>
+    pub unit: u64
+}
+
+fn add_unit(mut directory: Directory, move unit: DivisionUnit) -> u64 {
+    let position = directory.units.len()
+    directory.units.push(unit)
+    position
+}
+
+fn matching_positions(directory: Directory, scope: NameScope, name: str) -> Vec<u64> {
+    let folded = fold_name(directory.names, name)
+    let without_accents = directory.folded.lookup("${scope.key}|$folded") ?? []
+    if name == folded { return without_accents }
+    directory.exact.lookup("${scope.key}|$name") ?? without_accents
+}
+
+fn entry_units(directory: Directory, positions: Vec<u64>, kind: str) -> Vec<u64> {
+    let same_kind: Vec<u64> = []
+    let all: Vec<u64> = []
+    for index in 0..positions.len() {
+        let entry = directory.entries[positions[index]].clone()
+        all.push(entry.unit)
+        if kind != "" && entry.kind == kind { same_kind.push(entry.unit) }
+    }
+    if same_kind.len() > 0 { return same_kind }
+    all
+}
+
+fn find_by_reading(directory: Directory, scope: NameScope, reading: NameReading) -> Vec<u64> {
+    if reading.level is .Some(level) {
+        if level_rank(level) != level_rank(scope.level) { return [] }
+    }
+    let positions = matching_positions(directory, scope, reading.name)
+    entry_units(directory, positions, reading.kind)
+}
+
+fn find_units(directory: Directory, scope: NameScope, readings: Vec<NameReading>) -> Vec<u64> {
+    for index in 0..readings.len() {
+        let found = find_by_reading(directory, scope, readings[index])
+        if found.len() > 0 { return found }
+    }
+    []
+}

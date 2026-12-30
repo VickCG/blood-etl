@@ -1,0 +1,44 @@
+namespace etl
+
+const MAX_POLICY_LOOKUPS: u64 = 1
+const MAX_UNIT_TYPES: u64 = 64
+const MAX_GLUED_FORMS: u64 = 16
+const MAX_PREFIX_BYTES: u64 = 64
+const MAX_POSTAL_DIGITS: u64 = 12
+const MAX_DIVISION_REFERENCE_BYTES: u64 = 16_777_216
+const DIVISION_TABLE: str = "divisions"
+const ALIAS_TABLE: str = "aliases"
+
+@derive(Copy)
+pub enum DivisionLevel {
+    City
+    District
+    Ward
+}
+
+pub struct UnitType {
+    pub prefix: str
+    pub level: DivisionLevel
+    pub kind: str
+}
+
+pub struct GluedName {
+    pub written: str
+    pub expanded: str
+}
+
+pub struct NameRules {
+    pub unit_types: Vec<UnitType>
+    pub glued_numbers: Vec<str>
+    pub glued_names: Vec<GluedName>
+    pub min_postal_digits: u64
+    pub max_postal_digits: u64
+}
+
+pub struct LookupRules {
+    pub source: TextSource
+    pub into: str
+    pub country: str
+    pub uses_aliases: bool
+    pub names: NameRules
+}

@@ -1,0 +1,55 @@
+namespace etl
+
+pub struct Geography {
+    pub directory: Directory
+    pub rules: LookupRules
+    pub revision: str
+}
+
+fn resolve_store(geography: Geography, store: Store, values: Vec<str>) -> Resolution {
+    if store.country_code != geography.rules.country {
+        return unresolved_resolution(STATUS_UNRESOLVED)
+    }
+    let address = source_text(store, geography.rules.source, values)
+    resolve_address(geography.directory, address)
+}
+
+fn optional_json(value: str) -> str {
+    if value == "" { return "null" }
+    std.json.encode(value)
+}
+
+fn level_json(resolution: Resolution) -> str {
+    if resolution.city == "" { return "null" }
+    if resolution.ward != "" { return "\"ward\"" }
+    "\"city\""
+}
+
+fn code_json(resolution: Resolution) -> str {
+    if resolution.ward != "" { return std.json.encode(resolution.ward) }
+    optional_json(resolution.city)
+}
+
+fn parent_json(resolution: Resolution) -> str {
+    if resolution.ward == "" { return "null" }
+    std.json.encode(resolution.city)
+}
+
+fn evidence_json(resolution: Resolution) -> str {
+    let city = optional_json(resolution.city_written)
+    let district = optional_json(resolution.district_written)
+    let ward = optional_json(resolution.ward_written)
+    "{\"city\":$city,\"district\":$district,\"ward\":$ward}"
+}
+
+fn division_json(geography: Geography, store: Store, values: Vec<str>) -> str {
+    let resolution = resolve_store(geography, store, values)
+    let status = std.json.encode(resolution.status)
+    let country = std.json.encode(geography.rules.country)
+    let head = "{\"status\":$status,\"country\":$country,\"level\":${level_json(resolution)}"
+    let code = "\"code\":${code_json(resolution)},\"parent\":${parent_json(resolution)}"
+    let candidates = std.json.encode(resolution.candidates)
+    let revision = std.json.encode(geography.revision)
+    let tail = "\"revision\":$revision,\"evidence\":${evidence_json(resolution)}}"
+    "$head,$code,\"candidates\":$candidates,$tail"
+}

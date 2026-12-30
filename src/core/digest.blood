@@ -1,0 +1,16 @@
+namespace etl
+
+const SHA256_BYTES: u64 = 32
+
+fn hex_digest(bytes: [u8]) -> str {
+    let digest = std.crypto.sha256(bytes)
+    let text = ""
+    std.enc.push_hex_in(mut text, digest, SHA256_BYTES, .Lower)
+    text
+}
+
+fn text_digest(text: str) -> str {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(text)
+    hex_digest(bytes.view_of())
+}

@@ -1,0 +1,203 @@
+namespace etl
+
+const ABSENT_INDEX: u64 = 18_446_744_073_709_551_615
+
+pub struct CityFound {
+    pub index: u64
+    pub city: str
+    pub province: str
+    pub written: str
+}
+
+pub struct DistrictFound {
+    pub index: u64
+    pub city: str
+    pub districts: Vec<u64>
+    pub written: str
+}
+
+pub struct CitySearch {
+    pub found: Option<CityFound>
+    pub is_ambiguous: bool
+}
+
+pub struct DistrictSearch {
+    pub found: Option<DistrictFound>
+    pub is_ambiguous: bool
+}
+
+pub struct DistrictFilter {
+    pub city_index: u64
+    pub city: str
+    pub province: str
+    pub last_ward_index: u64
+    pub ward_readings: Vec<NameReading>
+}
+
+fn only_city(directory: Directory, units: Vec<u64>) -> Option<str> {
+    if units.len() == 0 { return .None }
+    let city = directory.units[units[0]].city.clone()
+    for index in 1..units.len() {
+        if directory.units[units[index]].city != city { return .None }
+    }
+    .Some(city)
+}
+
+fn first_province(directory: Directory, units: Vec<u64>) -> str {
+    for index in 0..units.len() {
+        let province = directory.units[units[index]].province.clone()
+        if province != "" { return province }
+    }
+    ""
+}
+
+fn first_possible_city(segments: Vec<AddressSegment>) -> u64 {
+    let first: u64 = 0
+    for index in 0..segments.len() {
+        if segments[index].is_below_city { first = index + 1 }
+    }
+    first
+}
+
+fn take_city(directory: Directory, segment: AddressSegment, mut search: CitySearch) -> Option<CityFound> {
+    let units = find_units(directory, city_scope(), segment.readings)
+    let .Some(city) = only_city(directory, units) else {
+        search.is_ambiguous = search.is_ambiguous || units.len() > 0
+        return .None
+    }
+    .Some(CityFound {
+        index: 0, city: city, province: first_province(directory, units),
+        written: segment.written.clone()
+    })
+}
+
+fn find_city(directory: Directory, segments: Vec<AddressSegment>) -> CitySearch {
+    let search = CitySearch { found: .None, is_ambiguous: false }
+    for index in first_possible_city(segments)..segments.len() {
+        if take_city(directory, segments[index], mut search) is .Some(city) {
+            city.index = index
+            search.found = .Some(city)
+        }
+    }
+    search
+}
+
+fn last_ward_segment(segments: Vec<AddressSegment>) -> u64 {
+    let last = ABSENT_INDEX
+    for index in 0..segments.len() {
+        if segments[index].is_ward { last = index }
+    }
+    last
+}
+
+fn district_filter(city: Option<CityFound>, segments: Vec<AddressSegment>) -> DistrictFilter {
+    let last = last_ward_segment(segments)
+    let readings = if last == ABSENT_INDEX { [] } else { segments[last].readings.clone() }
+    match city {
+        .Some(found) => DistrictFilter {
+            city_index: found.index, city: found.city.clone(), province: found.province.clone(),
+            last_ward_index: last, ward_readings: readings
+        },
+        .None => DistrictFilter {
+            city_index: ABSENT_INDEX, city: "", province: "", last_ward_index: last,
+            ward_readings: readings
+        },
+    }
+}
+
+fn is_district_reading(readings: Vec<NameReading>) -> bool {
+    for index in 0..readings.len() {
+        let .Some(level) = readings[index].level else { continue }
+        if level_rank(level) == level_rank(.District) { return true }
+    }
+    false
+}
+
+fn is_possible_district(segment: AddressSegment, index: u64, filter: DistrictFilter) -> bool {
+    let is_typed = is_district_reading(segment.readings)
+    if segment.is_ward || is_typed { return is_typed }
+    let is_first_of_unknown_city = filter.city_index == ABSENT_INDEX && index == 0
+    let is_after_ward = filter.last_ward_index == ABSENT_INDEX || index > filter.last_ward_index
+    index != filter.city_index && is_after_ward && !is_first_of_unknown_city
+}
+
+fn keep_city(directory: Directory, units: Vec<u64>, city: str) -> Vec<u64> {
+    if city == "" { return units.clone() }
+    let kept: Vec<u64> = []
+    for index in 0..units.len() {
+        if directory.units[units[index]].city == city { kept.push(units[index]) }
+    }
+    kept
+}
+
+fn prefer_province(directory: Directory, units: Vec<u64>, province: str) -> Vec<u64> {
+    let inside: Vec<u64> = []
+    for index in 0..units.len() {
+        if directory.units[units[index]].province == province { inside.push(units[index]) }
+    }
+    if inside.len() > 0 { return inside }
+    units.clone()
+}
+
+fn has_ward(directory: Directory, district: u64, readings: Vec<NameReading>) -> bool {
+    find_units(directory, district_ward_scope(district), readings).len() > 0
+}
+
+fn prefer_districts_with_ward(directory: Directory, units: Vec<u64>, filter: DistrictFilter)
+    -> Vec<u64> {
+    let with_ward: Vec<u64> = []
+    for index in 0..units.len() {
+        if has_ward(directory, units[index], filter.ward_readings) { with_ward.push(units[index]) }
+    }
+    if with_ward.len() > 0 { return with_ward }
+    units.clone()
+}
+
+fn narrow_districts(directory: Directory, units: Vec<u64>, filter: DistrictFilter) -> Vec<u64> {
+    let in_city = keep_city(directory, units, filter.city)
+    let in_province = prefer_province(directory, in_city, filter.province)
+    prefer_districts_with_ward(directory, in_province, filter)
+}
+
+fn match_district(directory: Directory, segment: AddressSegment, filter: DistrictFilter)
+    -> Vec<u64> {
+    let units = find_units(directory, district_scope(), segment.readings)
+    narrow_districts(directory, units, filter)
+}
+
+pub struct DistrictPicks {
+    pub elsewhere: Option<DistrictFound>
+    pub any: Option<DistrictFound>
+    pub is_ambiguous: bool
+}
+
+fn take_district(directory: Directory, look: DistrictLook, mut picks: DistrictPicks) {
+    let units = match_district(directory, look.segment, look.filter)
+    let .Some(city) = only_city(directory, units) else {
+        picks.is_ambiguous = picks.is_ambiguous || units.len() > 0
+        return
+    }
+    let found = DistrictFound {
+        index: look.index, city: city, districts: units, written: look.segment.written.clone()
+    }
+    if look.index != look.filter.city_index { picks.elsewhere = .Some(found.clone()) }
+    picks.any = .Some(found)
+}
+
+pub struct DistrictLook {
+    pub segment: AddressSegment
+    pub index: u64
+    pub filter: DistrictFilter
+}
+
+fn find_districts(directory: Directory, segments: Vec<AddressSegment>, filter: DistrictFilter)
+    -> DistrictSearch {
+    let picks = DistrictPicks { elsewhere: .None, any: .None, is_ambiguous: false }
+    for index in 0..segments.len() {
+        if !is_possible_district(segments[index], index, filter) { continue }
+        let look = DistrictLook { segment: segments[index].clone(), index: index, filter: filter.clone() }
+        take_district(directory, look, mut picks)
+    }
+    let found = if picks.elsewhere is .Some(_) { picks.elsewhere } else { picks.any }
+    DistrictSearch { found: found, is_ambiguous: picks.is_ambiguous }
+}

@@ -1,0 +1,142 @@
+namespace etl
+
+const REASON_MATCH_SUGGESTED: str = "MATCH_SUGGESTED"
+
+@derive(std.Json)
+pub struct MatchRecord {
+    pub subject: str
+    pub left: str
+    pub right: str
+    pub left_ref: str
+    pub right_ref: str
+    pub outcome: str
+    pub score: f64
+    pub name_score: f64
+    pub address_score: f64
+    pub reasons: Vec<str>
+    pub fingerprint: str
+    pub distance_meters: Option<f64>
+    pub decision_refs: Vec<str>
+}
+
+pub struct LeftGroup {
+    pub left: Option<BlockMember>
+    pub rights: Vec<BlockMember>
+    pub last_key: str
+}
+
+pub struct MatchPair {
+    pub left_ref: str
+    pub right_ref: str
+}
+
+fn empty_left_group() -> LeftGroup { LeftGroup { left: .None, rights: [], last_key: "" } }
+
+fn score_group(matcher: Matcher, left: BlockMember, rights: Vec<BlockMember>) -> Vec<Proposal> {
+    let first = member_features(matcher, left)
+    let plausible: Vec<Proposal> = []
+    for index in 0..rights.len() {
+        let pair = FeaturePair { left: first.clone(), right: member_features(matcher, rights[index]) }
+        let proposal = score_pair(matcher, pair)
+        if proposal.outcome != OUTCOME_DISTINCT { plausible.push(proposal) }
+    }
+    plausible
+}
+
+fn match_case(context: ProcessingContext, record: MatchRecord) -> ReviewRecord {
+    let reasons = record.reasons.clone()
+    if reasons.len() == 0 { reasons.push(REASON_MATCH_SUGGESTED.clone()) }
+    ReviewRecord {
+        case_id: review_case_id(record.subject, record.fingerprint), kind: CASE_KIND_MATCH,
+        subject: record.subject.clone(), fingerprint: record.fingerprint.clone(),
+        reasons: reasons, revision: context.decisions_revision,
+        actions: review_actions(false), blocking: false,
+        refs: [record.left_ref.clone(), record.right_ref.clone()], members: 2
+    }
+}
+
+fn push_match(mut run: Processing, ranked: Proposal, references: MatchPair)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let proposal = ranked.clone()
+    let subject = pair_subject(proposal.left_id, proposal.right_id)
+    let known = known_decisions(run.context, subject)
+    let found = verdicts_for(known, proposal.fingerprint)
+    decide_proposal(mut proposal, known)
+    let record = MatchRecord {
+        subject: subject, left: proposal.left_id.clone(), right: proposal.right_id.clone(),
+        left_ref: references.left_ref.clone(), right_ref: references.right_ref.clone(),
+        outcome: proposal.outcome.clone(), score: proposal.score,
+        name_score: proposal.name_score, address_score: proposal.address_score,
+        reasons: proposal.reasons.clone(), fingerprint: proposal.fingerprint.clone(),
+        distance_meters: proposal.distance_meters, decision_refs: found.ids.clone()
+    }
+    push_stream_line(mut run.writers.matches, std.json.encode(record))?
+    flush_full_stream(mut run.writers.matches, mut run.writers.entries)?
+    if record.outcome != OUTCOME_REVIEW && record.outcome != OUTCOME_SUGGEST { return }
+    run.totals.reviews.advisory += 1
+    push_review(mut run, match_case(run.context, record))?
+}
+
+fn right_references(rights: Vec<BlockMember>) -> Map<str, str> {
+    let references: Map<str, str> = std.Map.new()
+    for index in 0..rights.len() {
+        references.put(rights[index].id.clone(), rights[index].reference.clone())
+    }
+    references
+}
+
+fn flush_left_group(mut run: Processing, group: LeftGroup)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let .Some(left) = group.left else { return }
+    let .Some(matcher) = run.matcher else { return }
+    let ranked = flag_contest(matcher.rules, score_group(matcher, left, group.rights))
+    let references = right_references(group.rights)
+
+    for index in 0..ranked.len() {
+        let right_ref = references.get_cloned_str(ranked[index].right_id) ?? ""
+        let pair = MatchPair { left_ref: left.reference.clone(), right_ref: right_ref }
+        push_match(mut run, ranked[index].clone(), pair)?
+    }
+}
+
+fn starts_new_left(group: LeftGroup, pair: PairRecord) -> bool {
+    let .Some(left) = group.left else { return true }
+    left.id != pair.left.id
+}
+
+fn take_pair_line(mut run: Processing, mut group: LeftGroup, line: str)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let sorted = split_sorted_line(line)?
+    if sorted.key == group.last_key { return }
+    let found: Option<PairRecord> = try std.json.decode<PairRecord>(sorted.record)
+    let .Some(pair) = found else { fail DeliveryRefused { code: "E_STATE" } }
+    if starts_new_left(group, pair) {
+        flush_left_group(mut run, group)?
+        group = empty_left_group()
+        group.left = .Some(pair.left.clone())
+    }
+    group.last_key = sorted.key.clone()
+    group.rights.push(pair.right.clone())
+}
+
+fn read_pairs(path: str, mut run: Processing)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    let input = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move input)
+    let cursor = new_cursor(0)
+    let group = empty_left_group()
+
+    while next_record(input, mut cursor, "jsonl")? is .Some(line) {
+        take_pair_line(mut run, mut group, line)?
+    }
+    flush_left_group(mut run, group)?
+}
+
+fn match_stores(mut run: Processing, scratch: str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    if run.matcher is .None { return }
+    let pairs = build_pairs(mut run, scratch)?
+    read_pairs(pairs, mut run)?
+}

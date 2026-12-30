@@ -1,0 +1,62 @@
+namespace etl
+
+const MAX_DECISION_REASONS: u64 = 32
+
+pub struct DecisionRow {
+    pub id: str
+    pub workspace_id: str
+    pub source_id: str
+    pub subject: str
+    pub fingerprint: str
+    pub verdict: str
+    pub reasons: Vec<str>
+    pub revoked: bool
+}
+
+fn decision_refused() -> DeliveryRefused { DeliveryRefused { code: "E_DECISIONS" } }
+
+fn decision_text(node: std.json.DocNode, key: str) -> str fails { DeliveryRefused } {
+    let .Some(member) = node.get(key) else { fail decision_refused() }
+    let .Some(text) = member.as_str() else { fail decision_refused() }
+    text.clone()
+}
+
+fn decision_reasons(node: std.json.DocNode) -> Vec<str> fails { DeliveryRefused } {
+    let .Some(list) = node.get("reasons") else { fail decision_refused() }
+    if list.is_null() { return [] }
+    if !list.is_array() || list.len() > MAX_DECISION_REASONS { fail decision_refused() }
+    let reasons: Vec<str> = []
+    for index in 0..list.len() {
+        let .Some(item) = list.at(index) else { fail decision_refused() }
+        let .Some(text) = item.as_str() else { fail decision_refused() }
+        reasons.push(text.clone())
+    }
+    reasons
+}
+
+fn decision_revoked(node: std.json.DocNode) -> bool fails { DeliveryRefused } {
+    let .Some(member) = node.get("revoked") else { fail decision_refused() }
+    let .Some(value) = member.as_bool() else { fail decision_refused() }
+    value
+}
+
+fn parse_decision_row(line: str) -> DecisionRow fails { DeliveryRefused } {
+    let parsed: Option<std.json.Doc> = try std.json.Doc.parse(line)
+    let .Some(document) = parsed else { fail decision_refused() }
+    let node = document.root()
+    let checked: Option<()> = try check_keys(node, [
+        "id", "workspaceId", "sourceId", "subject", "fingerprint", "verdict", "policyVersion",
+        "reasons", "revoked"
+    ])
+    if checked is .None { fail decision_refused() }
+    let verdict = decision_text(node, "verdict")?
+    if verdict != VERDICT_APPROVE && verdict != VERDICT_REJECT { fail decision_refused() }
+    let _ = decision_text(node, "policyVersion")?
+
+    DecisionRow {
+        id: decision_text(node, "id")?, workspace_id: decision_text(node, "workspaceId")?,
+        source_id: decision_text(node, "sourceId")?, subject: decision_text(node, "subject")?,
+        fingerprint: decision_text(node, "fingerprint")?, verdict: verdict,
+        reasons: decision_reasons(node)?, revoked: decision_revoked(node)?
+    }
+}

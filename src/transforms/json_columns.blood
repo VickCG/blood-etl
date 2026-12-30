@@ -1,0 +1,22 @@
+namespace etl
+
+fn json_value(node: std.json.DocNode) -> RawValue {
+    if node.is_null() { return .Null }
+    if node.as_str() is .Some(text) { return .Text(text.clone()) }
+    if node.is_number() { return .Numeric(std.text.from_utf8_lossy(node.raw_bytes())) }
+    .Unsupported
+}
+
+fn json_column(root: std.json.DocNode, source: str) -> RawValue {
+    if source == "" { return .Absent }
+    let .Some(node) = root.get(source) else { return .Absent }
+    json_value(node)
+}
+
+fn contract_columns(candidate: std.json.DocNode) -> Vec<RawValue> {
+    let values: Vec<RawValue> = []
+    for index in 0..STORE_FIELD_COUNT {
+        values.push(json_column(candidate, store_field_name(index)))
+    }
+    values
+}

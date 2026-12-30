@@ -1,0 +1,54 @@
+namespace etl
+
+pub struct PlaceNames {
+    pub normalizer: Normalizer
+    pub ranges: Vec<u32>
+    pub rules: NameRules
+}
+
+fn new_place_names(rules: NameRules) -> PlaceNames {
+    PlaceNames { normalizer: new_normalizer(), ranges: load_name_ranges(), rules: rules.clone() }
+}
+
+fn canonicalize_name(names: PlaceNames, text: str) -> str {
+    let lowered = std.text.lower(to_nfc(names.normalizer, text))
+    keep_name_codes(names.ranges, to_nfc(names.normalizer, lowered))
+}
+
+fn fold_name(names: PlaceNames, canonical: str) -> str {
+    strip_accents(names.normalizer, canonical)
+}
+
+fn clean_name(names: PlaceNames, text: str) -> str {
+    let name = strip_postal_code(names.rules, canonicalize_name(names, text))
+    let spread = spread_glued_number(names.rules, name)
+    strip_word_zeros(expand_glued_name(names.rules, spread))
+}
+
+fn name_after_type(names: PlaceNames, name: str, unit: UnitType) -> Option<str> {
+    let accented = "${unit.prefix} "
+    if std.text.starts_with(name, accented) {
+        return .Some(name[std.text.len(accented)..std.text.len(name)].clone())
+    }
+    let folded = "${fold_name(names, unit.prefix)} "
+    if !std.text.starts_with(name, folded) { return .None }
+    .Some(name[std.text.len(folded)..std.text.len(name)].clone())
+}
+
+fn read_cleaned_name(names: PlaceNames, name: str) -> Vec<NameReading> {
+    let readings: Vec<NameReading> = []
+    for index in 0..names.rules.unit_types.len() {
+        let unit = names.rules.unit_types[index].clone()
+        if name_after_type(names, name, unit) is .Some(rest) {
+            readings.push(NameReading { level: .Some(unit.level), kind: unit.kind.clone(), name: rest })
+        }
+    }
+    if name != "" && !is_digits(name) {
+        readings.push(NameReading { level: .None, kind: "", name: name.clone() })
+    }
+    readings
+}
+
+fn read_division_name(names: PlaceNames, text: str) -> Vec<NameReading> {
+    read_cleaned_name(names, clean_name(names, text))
+}

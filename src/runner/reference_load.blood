@@ -1,0 +1,90 @@
+namespace etl
+
+fn reference_of(job: PolicyJob, table: str) -> Option<ReferenceFile> {
+    for index in 0..job.references.len() {
+        if job.references[index].table == table { return .Some(job.references[index].clone()) }
+    }
+    .None
+}
+
+fn require_tables(request: PolicyRequest) fails { PolicyRefused } {
+    if request.policy.lookups.len() == 0 { return }
+    if reference_of(request.job, DIVISION_TABLE) is .None {
+        fail refuse_policy("E_POLICY_TABLE", "lookups[0].table")
+    }
+    if !request.policy.lookups[0].uses_aliases { return }
+    if reference_of(request.job, ALIAS_TABLE) is .None {
+        fail refuse_policy("E_POLICY_TABLE", "lookups[0].aliases")
+    }
+}
+
+fn read_reference_lines(job: PolicyJob, table: str)
+    -> Vec<str> needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, DeliveryRefused } {
+    let .Some(reference) = reference_of(job, table) else {
+        fail DeliveryRefused { code: "E_INPUT_CHANGED" }
+    }
+    if reference.bound.bytes > MAX_DIVISION_REFERENCE_BYTES {
+        fail DeliveryRefused { code: "E_REFERENCE_LIMIT" }
+    }
+    let path = "${job.directory}/${reference.bound.file.path}"
+    let text = read_bounded_text(path, MAX_DIVISION_REFERENCE_BYTES)?
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(text)
+    if hex_digest(bytes.view_of()) != reference.bound.file.sha256 {
+        fail DeliveryRefused { code: "E_INPUT_CHANGED" }
+    }
+    std.text.split(text, "\n")
+}
+
+fn read_divisions(job: PolicyJob)
+    -> Vec<DivisionRow> needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, DeliveryRefused } {
+    let lines = read_reference_lines(job, DIVISION_TABLE)?
+    let rows: Vec<DivisionRow> = []
+    for index in 0..lines.len() {
+        if lines[index] != "" { rows.push(parse_division_row(lines[index])?) }
+    }
+    rows
+}
+
+fn read_aliases(job: PolicyJob)
+    -> Vec<AliasRow> needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, DeliveryRefused } {
+    let lines = read_reference_lines(job, ALIAS_TABLE)?
+    let rows: Vec<AliasRow> = []
+    for index in 0..lines.len() {
+        if lines[index] != "" { rows.push(parse_alias_row(lines[index])?) }
+    }
+    rows
+}
+
+fn read_reference_rows(request: PolicyRequest)
+    -> ReferenceRows needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, DeliveryRefused } {
+    let divisions = read_divisions(request.job)?
+    let aliases = if request.policy.lookups[0].uses_aliases {
+        read_aliases(request.job)?
+    } else {
+        []
+    }
+    ReferenceRows { divisions: divisions, aliases: aliases }
+}
+
+fn load_geography(request: PolicyRequest)
+    -> Option<Geography> needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, DeliveryRefused } {
+    if request.policy.lookups.len() == 0 { return .None }
+    let rules = request.policy.lookups[0].clone()
+    let rows = read_reference_rows(request)?
+    let units = check_divisions(rows.divisions)?
+    let names = new_place_names(rules.names)
+    check_aliases(names, rows, units)?
+    let .Some(reference) = reference_of(request.job, DIVISION_TABLE) else {
+        fail DeliveryRefused { code: "E_INPUT_CHANGED" }
+    }
+    .Some(Geography {
+        directory: build_directory(move names, rows), rules: rules,
+        revision: reference.revision.clone()
+    })
+}

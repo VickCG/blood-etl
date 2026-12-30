@@ -1,0 +1,51 @@
+namespace etl
+
+const VERDICT_OPEN: str = "open"
+const CASE_KIND_ENTITY: str = "entity"
+const CASE_KIND_MATCH: str = "match"
+const CASE_KIND_COVERAGE: str = "coverage"
+
+@derive(std.Json)
+pub struct ReviewRecord {
+    pub case_id: str
+    pub kind: str
+    pub subject: str
+    pub fingerprint: str
+    pub reasons: Vec<str>
+    pub revision: Option<u64>
+    pub actions: Vec<str>
+    pub blocking: bool
+    pub refs: Vec<str>
+    pub members: u64
+}
+
+pub struct CaseVerdict {
+    pub verdict: str
+    pub decision_refs: Vec<str>
+}
+
+fn evidence_fingerprint(parts: Vec<str>) -> str {
+    text_digest(std.json.encode(parts))
+}
+
+fn review_case_id(subject: str, fingerprint: str) -> str {
+    let parts: Vec<str> = [subject.clone(), fingerprint.clone()]
+    "case-${evidence_fingerprint(parts)}"
+}
+
+fn review_actions(is_conflicting: bool) -> Vec<str> {
+    if is_conflicting { return [VERDICT_REJECT.clone()] }
+    [VERDICT_APPROVE.clone(), VERDICT_REJECT.clone()]
+}
+
+fn entity_verdict(known: Vec<ActiveDecision>, record: ReviewRecord) -> CaseVerdict {
+    let found = verdicts_for(known, record.fingerprint)
+    let can_approve = record.actions.contains(VERDICT_APPROVE)
+    if found.rejects && !found.approves {
+        return CaseVerdict { verdict: VERDICT_REJECT.clone(), decision_refs: found.ids.clone() }
+    }
+    if found.approves && !found.rejects && can_approve {
+        return CaseVerdict { verdict: VERDICT_APPROVE.clone(), decision_refs: found.ids.clone() }
+    }
+    CaseVerdict { verdict: VERDICT_OPEN.clone(), decision_refs: [] }
+}

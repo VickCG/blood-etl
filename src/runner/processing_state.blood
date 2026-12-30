@@ -1,0 +1,128 @@
+namespace etl
+
+pub struct ProcessingContext {
+    pub rules: ProcessingRules
+    pub changes: ChangeRules
+    pub plan: PlanContext
+    pub rules_version: str
+    pub decisions_revision: Option<u64>
+    pub decisions: Map<str, Vec<ActiveDecision>>
+}
+
+pub struct ProcessingWriters {
+    pub duplicates: StreamWriter
+    pub changes: StreamWriter
+    pub matches: StreamWriter
+    pub review: StreamWriter
+    pub planned: StreamWriter
+    pub entries: Vec<PartEntry>
+    pub planned_entries: Vec<PartEntry>
+}
+
+@derive(std.Json, Copy)
+pub struct OperationTotals {
+    pub create: u64
+    pub update: u64
+    pub unlist: u64
+}
+
+@derive(std.Json, Copy)
+pub struct ReviewTotals {
+    pub blocking: u64
+    pub open: u64
+    pub advisory: u64
+}
+
+@derive(std.Json, Copy)
+pub struct MatchTotals {
+    pub unkeyed: u64
+    pub oversized_blocks: u64
+}
+
+pub struct ProcessingTotals {
+    pub previous_listed: u64
+    pub previous_located: u64
+    pub held_keys: u64
+    pub operations: OperationTotals
+    pub reviews: ReviewTotals
+    pub matching: MatchTotals
+}
+
+pub struct ProcessingSides {
+    pub current: SortedSide
+    pub previous: SortedSide
+}
+
+pub struct Processing {
+    pub sides: ProcessingSides
+    pub context: ProcessingContext
+    pub writers: ProcessingWriters
+    pub tally: Tally
+    pub totals: ProcessingTotals
+    pub matcher: Option<Matcher>
+    pub blocks: Sorter
+    pub block_members: u64
+}
+
+fn empty_processing_totals() -> ProcessingTotals {
+    ProcessingTotals {
+        previous_listed: 0, previous_located: 0, held_keys: 0,
+        operations: OperationTotals { create: 0, update: 0, unlist: 0 },
+        reviews: ReviewTotals { blocking: 0, open: 0, advisory: 0 },
+        matching: MatchTotals { unkeyed: 0, oversized_blocks: 0 }
+    }
+}
+
+fn new_processing_context(request: PolicyRequest, rules: ProcessingRules)
+    -> ProcessingContext needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    let job = request.job
+    ProcessingContext {
+        rules: rules.clone(),
+        changes: ChangeRules {
+            normalizer: new_normalizer(), fields: rules.comparison.fields.clone(),
+            coverage_is_complete: job.coverage == "complete",
+            flags_unshared_names: rules.matching is .Some(_)
+        },
+        plan: PlanContext {
+            normalizer: new_normalizer(), baseline_revision: policy_baseline_revision(job)
+        },
+        rules_version: request.policy.mapping.rules_version.clone(),
+        decisions_revision: policy_decisions_revision(job),
+        decisions: load_decisions(job)?
+    }
+}
+
+fn new_processing_writers(root: str, scratch: str) -> ProcessingWriters {
+    ProcessingWriters {
+        duplicates: new_stream_writer(root, "duplicates", 0),
+        changes: new_stream_writer(root, "changes", 0),
+        matches: new_stream_writer(root, "matches", 0),
+        review: new_stream_writer(root, "review", 0),
+        planned: new_stream_writer(scratch, "planned", 0),
+        entries: [], planned_entries: []
+    }
+}
+
+fn new_processing_sides() -> ProcessingSides {
+    ProcessingSides {
+        current: SortedSide { cursor: new_cursor(0), head: .None },
+        previous: SortedSide { cursor: new_cursor(0), head: .None }
+    }
+}
+
+fn matcher_of(rules: ProcessingRules) -> Option<Matcher> {
+    let .Some(matching) = rules.matching else { return .None }
+    .Some(new_matcher(matching))
+}
+
+fn known_decisions(context: ProcessingContext, subject: str) -> Vec<ActiveDecision> {
+    let .Some(known) = context.decisions.lookup(subject) else { return [] }
+    known.clone()
+}
+
+fn push_review(mut run: Processing, record: ReviewRecord)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    push_stream_line(mut run.writers.review, std.json.encode(record))?
+    flush_full_stream(mut run.writers.review, mut run.writers.entries)?
+}

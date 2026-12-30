@@ -22,12 +22,19 @@ fn policy_text(node: std.json.DocNode, key: str, path: str) -> str fails { Polic
     value.clone()
 }
 
-fn refuse_unimplemented(root: std.json.DocNode) fails { PolicyRefused } {
-    let sections = ["lookups", "quality", "matching", "comparison"]
-    for index in 0..sections.len() {
-        let name = sections[index].clone()
-        if root.get(name) is .Some(_) { fail refuse_policy("E_POLICY_UNSUPPORTED", name) }
+fn parse_matching_section(root: std.json.DocNode) -> Option<MatchingRules> fails { PolicyRefused } {
+    let .Some(node) = root.get("matching") else { return .None }
+    .Some(parse_matching(node)?)
+}
+
+fn parse_processing(root: std.json.DocNode) -> Option<ProcessingRules> fails { PolicyRefused } {
+    let matching = parse_matching_section(root)?
+    if root.get("quality") is .None && root.get("comparison") is .None && matching is .None {
+        return .None
     }
+    let quality = parse_quality(policy_member(root, "quality", "quality")?)?
+    let comparison = parse_comparison(policy_member(root, "comparison", "comparison")?)?
+    .Some(ProcessingRules { quality: quality, comparison: comparison, matching: matching })
 }
 
 fn check_policy_header(root: std.json.DocNode) fails { PolicyRefused } {
@@ -39,7 +46,6 @@ fn check_policy_header(root: std.json.DocNode) fails { PolicyRefused } {
     if version != .Some(POLICY_VERSION) {
         fail refuse_policy("E_POLICY_VERSION", "policy_version")
     }
-    refuse_unimplemented(root)?
 }
 
 fn policy_columns(root: std.json.DocNode) -> Vec<str> fails { PolicyRefused } {
@@ -82,7 +88,13 @@ fn build_policy(document: str)
     let parsed = std.json.Doc.parse(document)?
     let root = parsed.root()
     check_policy_header(root)?
-    Policy { mapping: policy_mapping(root)?, derivations: parse_derivations(root)? }
+    let mapping = policy_mapping(root)?
+    let derivations = parse_derivations(root)?
+    let lookups = parse_lookups(root, derivations)?
+    Policy {
+        mapping: mapping, derivations: derivations, lookups: lookups,
+        processing: parse_processing(root)?
+    }
 }
 
 fn yaml_refusal(kind: yaml.ErrorKind, position: str) -> PolicyRefused {

@@ -62,21 +62,13 @@ fn sort_candidates(root: str, entries: Vec<PartEntry>, mut sorter: Sorter)
     }
 }
 
-fn baseline_values(candidate: std.json.DocNode) -> Vec<RawValue> {
-    let values: Vec<RawValue> = []
-    for index in 0..STORE_FIELD_COUNT {
-        values.push(json_column(candidate, store_field_name(index)))
-    }
-    values
-}
-
 fn baseline_store(root: std.json.DocNode) -> Store fails { InvalidPlan, DeliveryRefused } {
     check_record_members(root)?
     let candidate = member_node(root, "candidate")?
     check_keys(candidate, [
         "sourceRecordId", "countryCode", "name", "address", "latitude", "longitude"
     ])?
-    let found: Option<Store> = try validate_store(baseline_values(candidate))
+    let found: Option<Store> = try validate_store(contract_columns(candidate))
     let .Some(store) = found else { fail baseline_refused() }
     store
 }

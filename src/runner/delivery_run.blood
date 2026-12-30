@@ -68,7 +68,7 @@ fn resume_checkpoint(directory: str, fingerprint: str, input_bytes: u64)
     saved
 }
 
-fn complete_ingest(source: SourceRun, checkpoint: Checkpoint)
+fn complete_ingest(move source: SourceRun, checkpoint: Checkpoint)
     -> Checkpoint needs { std.sys.Fs, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
     let directory = source.setup.directory.clone()

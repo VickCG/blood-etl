@@ -8,7 +8,7 @@ fn produce_held_delivery(request: PolicyRequest)
     let checkpoint = resume_checkpoint(job.directory, job.fingerprint, job.input.bytes)?
     remove_stale_metadata(delivery_root(job.directory))?
     let source = SourceRun {
-        setup: policy_setup(request), input: job.input.file.clone(), shows_progress: false
+        setup: policy_setup(request)?, input: job.input.file.clone(), shows_progress: false
     }
     let ingested = complete_ingest(source, checkpoint)?
     publish_held_delivery(request, ingested)?

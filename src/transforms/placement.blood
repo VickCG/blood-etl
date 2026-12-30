@@ -1,0 +1,87 @@
+namespace etl
+
+const ORIGIN_OBSERVED: str = "observed"
+const ORIGIN_RETAINED: str = "retained"
+
+pub struct Point {
+    pub latitude: str
+    pub longitude: str
+}
+
+pub struct PriorPlace {
+    pub point: Option<Point>
+    pub origin: str
+    pub is_hidden: bool
+    pub address: str
+}
+
+pub struct Placement {
+    pub point: Option<Point>
+    pub origin: str
+    pub is_hidden: bool
+}
+
+fn observed_point(store: Store) -> Option<Point> {
+    let .Some(latitude) = store.latitude else { return .None }
+    let .Some(longitude) = store.longitude else { return .None }
+    .Some(Point { latitude: latitude.clone(), longitude: longitude.clone() })
+}
+
+fn keep_prior(prior: PriorPlace, address: str) -> Placement {
+    let .Some(point) = prior.point else {
+        return Placement { point: .None, origin: prior.origin.clone(), is_hidden: prior.is_hidden }
+    }
+    Placement {
+        point: .Some(point.clone()), origin: ORIGIN_RETAINED,
+        is_hidden: prior.is_hidden || prior.address != address
+    }
+}
+
+fn place_store(store: Store, prior: Option<PriorPlace>) -> Placement {
+    let observed = observed_point(store)
+    if observed is .Some(point) {
+        return Placement { point: .Some(point.clone()), origin: ORIGIN_OBSERVED, is_hidden: false }
+    }
+    match prior {
+        .Some(known) => keep_prior(known, store.address),
+        .None => Placement { point: .None, origin: ORIGIN_OBSERVED, is_hidden: false },
+    }
+}
+
+priv fn sample_store(latitude: Option<str>, address: str) -> Store {
+    Store {
+        source_record_id: "K1", country_code: "VN", name: "Sample", address: address.clone(),
+        latitude: latitude.clone(), longitude: latitude.clone()
+    }
+}
+
+priv fn sample_prior(latitude: Option<str>, is_hidden: bool) -> Option<PriorPlace> {
+    let point: Option<Point> = .None
+    if latitude is .Some(value) {
+        point = .Some(Point { latitude: value.clone(), longitude: value.clone() })
+    }
+    .Some(PriorPlace { point: point, origin: ORIGIN_RETAINED, is_hidden: is_hidden, address: "1 A" })
+}
+
+priv fn summary(placement: Placement) -> str {
+    let latitude = match placement.point {
+        .Some(point) => point.latitude.clone(),
+        .None => "-",
+    }
+    "$latitude ${placement.origin} ${placement.is_hidden}"
+}
+
+test "an observed point is visible and replaces a hidden prior point" {
+    let store = sample_store(.Some("21"), "2 B")
+    assert summary(place_store(store, sample_prior(.Some("20"), true))) == "21 observed false"
+    assert summary(place_store(sample_store(.None, "1 A"), .None)) == "- observed false"
+}
+
+test "a missing point retains the prior one and hides it when the address changes" {
+    let same = sample_store(.None, "1 A")
+    let moved = sample_store(.None, "2 B")
+    assert summary(place_store(same, sample_prior(.Some("20"), false))) == "20 retained false"
+    assert summary(place_store(moved, sample_prior(.Some("20"), false))) == "20 retained true"
+    assert summary(place_store(same, sample_prior(.Some("20"), true))) == "20 retained true"
+    assert summary(place_store(moved, sample_prior(.None, true))) == "- retained true"
+}
