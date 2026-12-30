@@ -1,7 +1,7 @@
 namespace etl
 
 fn write_parquet(source: str, directory: str) -> str
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    needs { std.sys.Fs, std.sys.Process }
     fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure } {
     let transfer = scan_transfer(source, 0)?
     let lock = std.sys.Fs.open(directory, .Read)?

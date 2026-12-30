@@ -1,26 +1,52 @@
 namespace etl
 
+struct PostgresUpsert {
+    pub table: str
+    pub upsert: str
+}
+
 fn load_postgres_columns(input: PartInput, table: str) -> Transfer
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env }
-    fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
+    needs { PostgresAccess } fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
     check_table(table)?
-    database_settings()?
+    let _ = database_settings()?
     let transfer = scan_transfer(input.path, input.after)?
     let columns = scan_columns(input.path)?
     if columns.len() == 0 { return transfer }
 
-    run_client(connector_command("psql", column_load_arguments(input.path, table, columns), .Null))?
+    let load = PostgresUpsert { table: table.clone(), upsert: column_upsert(table, columns) }
+    let _ = with_postgres({ mut conn => upsert_columns(mut conn, input.path, load) })?
     transfer
 }
 
-fn column_load_arguments(path: str, table: str, columns: Vec<str>) -> Vec<str> {
-    let stage = "CREATE TEMP TABLE stage (payload jsonb NOT NULL) ON COMMIT DROP"
-    let guard = "CREATE TEMP TABLE mismatch (found boolean CHECK (false)) ON COMMIT DROP"
-    [
-        "-X", "-w", "-q", "-v", "ON_ERROR_STOP=1", "-1",
-        "-c", stage, "-c", stage_copy(path), "-c", guard,
-        "-c", mismatch_query(table), "-c", column_upsert(table, columns)
-    ]
+fn upsert_columns(mut conn: pg.Conn, path: str, load: PostgresUpsert)
+    -> Result<bool, pg.Error> needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    try {
+        .Ok(conn.tx({ mut session =>
+            copy_into_stage(mut session, path)?
+            check_stored_types(mut session, load.table)?
+            let _ = session.simple_query(load.upsert)?
+            true
+        })?)
+    } catch {
+        std.sys.IoError => local_failure()
+        ConnectorFailure => .Err(.Config("a value would change when stored"))
+        e => .Err(e)
+    }
+}
+
+fn check_stored_types(mut conn: pg.Conn, table: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { pg.Error, ConnectorFailure } {
+    let found = conn.simple_query(mismatch_query(table))?
+    if found.len() == 0 || found[0].rows.len() == 0 { return }
+    std.sys.Stdio.eprintln("E_TYPE_MISMATCH: table=$table ${mismatched_column(found[0])}")
+    fail ConnectorFailure {}
+}
+
+fn mismatched_column(result: pg.QueryResult) -> str {
+    if result.rows[0].len() > 0 && result.rows[0][0] is .Some(name) {
+        return "column=${std.text.from_utf8_lossy(name.view_of())}"
+    }
+    "column=unknown"
 }
 
 fn typed_rows(table: str) -> str {
@@ -28,9 +54,11 @@ fn typed_rows(table: str) -> str {
 }
 
 fn mismatch_query(table: str) -> str {
-    let fields = "${typed_rows(table)}, LATERAL jsonb_each(payload) AS field"
-    let is_changed = "to_jsonb(typed) -> field.key IS DISTINCT FROM field.value"
-    "INSERT INTO mismatch SELECT true FROM $fields WHERE $is_changed LIMIT 1"
+    let typed = "jsonb_populate_record(NULL::public.\"$table\", payload) AS typed"
+    let once = "LATERAL (SELECT to_jsonb(typed) AS stored FROM $typed OFFSET 0) AS converted"
+    let fields = "stage, $once, LATERAL jsonb_each(payload) AS field"
+    let is_changed = "converted.stored -> field.key IS DISTINCT FROM field.value"
+    "SELECT field.key FROM $fields WHERE $is_changed LIMIT 1"
 }
 
 fn column_upsert(table: str, columns: Vec<str>) -> str {

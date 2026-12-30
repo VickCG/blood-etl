@@ -4,6 +4,9 @@ const UNDERSCORE_BYTE: u8 = 95
 const DOT_BYTE: u8 = 46
 const DASH_BYTE: u8 = 45
 const SLASH_BYTE: u8 = 47
+const PLUS_BYTE: u8 = 43
+const COLON_BYTE: u8 = 58
+const BACKSLASH_BYTE: u8 = 92
 const MAX_IDENTIFIER_BYTES: u64 = 63
 
 fn is_identifier(name: str) -> bool {

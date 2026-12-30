@@ -1,0 +1,106 @@
+namespace etl
+
+const VERIFY_HINT: str = "E_VERIFY: run the plan to completion with this state directory first"
+const CONNECTOR_ERROR: str = "E_CONNECTOR: check client, permissions, schema and state"
+
+@derive(std.Json)
+pub struct VerifySummary {
+    pub table: str
+    pub rows: u64
+    pub missing: u64
+    pub different: u64
+    pub matched: bool
+}
+
+fn run_check_command(jobs: Vec<Job>) -> u8 needs { PostgresAccess } {
+    for index in 0..jobs.len() {
+        if !check_job(jobs[index]) { return EXIT_FAILURE }
+    }
+    emit_result(r#"{"valid":true,"schema":true}"#, 0)
+}
+
+fn check_job(job: Job) -> bool needs { PostgresAccess } {
+    if job.target.kind != "postgres" {
+        std.sys.Stdio.eprintln("E_CONNECTOR_CONFIG: check needs a PostgreSQL target")
+        return false
+    }
+    try {
+        preflight_postgres(job)?
+        true
+    } catch {
+        std.json.Bad => {
+            std.sys.Stdio.eprintln(CONNECTOR_ERROR)
+            false
+        }
+        ConnectorFailure => { false }
+        InvalidConnector => {
+            std.sys.Stdio.eprintln("E_CONNECTOR_CONFIG: check paths, table and source settings")
+            false
+        }
+    }
+}
+
+fn run_verify_command(jobs: Vec<Job>) -> u8 needs { PostgresAccess } {
+    let code: u8 = 0
+    for index in 0..jobs.len() {
+        let .Some(summary) = verify_job(jobs[index]) else { return EXIT_FAILURE }
+        if !summary.matched { code = EXIT_FAILURE }
+        if emit_result(std.json.encode(summary), 0) != 0 { return EXIT_FAILURE }
+    }
+    code
+}
+
+fn verify_job(job: Job) -> Option<VerifySummary> needs { PostgresAccess } {
+    try {
+        .Some(reconcile_job(job)?)
+    } catch {
+        InvalidConnector => {
+            std.sys.Stdio.eprintln("E_CONNECTOR_CONFIG: check paths, table and source settings")
+            .None
+        }
+        ConnectorFailure | std.json.Bad => {
+            std.sys.Stdio.eprintln(CONNECTOR_ERROR)
+            .None
+        }
+        Conflict | std.sys.IoError | std.Malformed | std.io.TooLong => {
+            std.sys.Stdio.eprintln(VERIFY_HINT)
+            .None
+        }
+    }
+}
+
+fn reconcile_job(job: Job) -> VerifySummary
+    needs { PostgresAccess }
+    fails { Conflict, std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
+    if job.target.kind != "postgres" { fail InvalidConnector {} }
+    let parts = completed_parts(job)?
+    let summary = VerifySummary {
+        table: job.target.table.clone(), rows: 0, missing: 0, different: 0, matched: true
+    }
+    for index in 0..parts {
+        let path = "${job.pipeline.plan.directory}/part-$index.jsonl"
+        let counts = reconcile_postgres(path, job.target.table)?
+        summary.rows += counts.rows
+        summary.missing += counts.missing
+        summary.different += counts.different
+    }
+    summary.matched = summary.missing == 0 && summary.different == 0
+    summary
+}
+
+fn completed_parts(job: Job) -> u64
+    needs { std.sys.Fs, std.sys.Env }
+    fails { Conflict, std.sys.IoError, std.Malformed, std.json.Bad, ConnectorFailure, InvalidConnector } {
+    let lock = std.sys.Fs.open(job.state, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+
+    let expected = new_load_state(job, target_identity(job.target)?)
+    let loaded = read_load_state(job.state)?
+    if loaded.job_id != expected.job_id || loaded.target != expected.target { fail Conflict {} }
+
+    let progress = read_progress("${job.pipeline.plan.directory}/manifest.json")?
+    if !progress.complete || progress.parts != loaded.parts { fail Conflict {} }
+    verify_parts(job.pipeline.plan, progress)?
+    loaded.parts
+}

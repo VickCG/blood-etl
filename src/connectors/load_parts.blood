@@ -1,7 +1,7 @@
 namespace etl
 
 fn load_parts(job: Job, mut state: LoadState, parts: u64)
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env }
+    needs { PostgresAccess }
     fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
     if state.parts > parts { fail ConnectorFailure {} }
     while state.parts < parts {
@@ -11,7 +11,7 @@ fn load_parts(job: Job, mut state: LoadState, parts: u64)
 }
 
 fn load_part(job: Job, mut state: LoadState)
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env }
+    needs { PostgresAccess }
     fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
     let input = PartInput {
         path: "${job.pipeline.plan.directory}/part-${state.parts}.jsonl", after: state.last_id

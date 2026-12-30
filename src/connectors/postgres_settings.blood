@@ -1,0 +1,197 @@
+namespace etl
+
+const PG_DEFAULT_CONNECT_TIMEOUT_S: u64 = 10
+const PG_MAX_CONNECT_TIMEOUT_S: u64 = 3600
+const PG_SESSION_OPTIONS: str = "-c client_encoding=UTF8 -c statement_timeout=300000"
+const PGPASS_FIELDS: u64 = 5
+const MAX_PGPASS_BYTES: u64 = 65_536
+
+fn database_settings() -> Vec<str> needs { std.sys.Env } fails { InvalidConnector } {
+    let host = required_setting("PGHOST")?
+    let port = required_setting("PGPORT")?
+    let database = required_setting("PGDATABASE")?
+    let user = required_setting("PGUSER")?
+    [host, port, database, user]
+}
+
+fn required_setting(name: str) -> str needs { std.sys.Env } fails { InvalidConnector } {
+    if std.sys.Env.var(name) is .Some(value) && value != "" { return value }
+    fail InvalidConnector {}
+}
+
+fn optional_setting(name: str) -> str needs { std.sys.Env } {
+    if std.sys.Env.var(name) is .Some(value) { return value }
+    ""
+}
+
+fn postgres_config() -> pg.Config
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { InvalidConnector } {
+    let settings = database_settings()?
+    if optional_setting("PGSSLROOTCERT") != "" { fail InvalidConnector {} }
+    pg.Config {
+        host: settings[0].clone(), port: parse_port(settings[1])?,
+        database: settings[2].clone(), user: settings[3].clone(),
+        password: find_password(settings), sslmode: transport_security(settings[0])?,
+        application_name: "blood-etl", options: session_options()?,
+        connect_timeout_ms: connect_timeout_ms()?
+    }
+}
+
+fn parse_port(text: str) -> u16 fails { InvalidConnector } {
+    let port: Option<u64> = try std.text.parse_u64(text)
+    if port is .Some(value) && value > 0 && value <= 65_535 { return value.to_u16() }
+    fail InvalidConnector {}
+}
+
+fn transport_security(host: str) -> pg.SslMode needs { std.sys.Env } fails { InvalidConnector } {
+    let mode = read_ssl_mode()?
+    if std.text.starts_with(host, "/") { return .Disable }
+    mode
+}
+
+fn read_ssl_mode() -> pg.SslMode needs { std.sys.Env } fails { InvalidConnector } {
+    let mode = optional_setting("PGSSLMODE")
+    if mode == "" || mode == "prefer" { return .Prefer }
+    if mode == "disable" { return .Disable }
+    if mode == "require" { return .Require }
+    if mode == "verify-full" { return .VerifyFull }
+    fail InvalidConnector {}
+}
+
+fn connect_timeout_ms() -> u64 needs { std.sys.Env } fails { InvalidConnector } {
+    let text = optional_setting("PGCONNECT_TIMEOUT")
+    if text == "" { return PG_DEFAULT_CONNECT_TIMEOUT_S * 1000 }
+    let seconds: Option<u64> = try std.text.parse_u64(text)
+    if seconds is .Some(value) && value > 0 && value <= PG_MAX_CONNECT_TIMEOUT_S {
+        return value * 1000
+    }
+    fail InvalidConnector {}
+}
+
+fn session_options() -> str needs { std.sys.Env } fails { InvalidConnector } {
+    let options = PG_SESSION_OPTIONS.clone()
+    let zone = optional_setting("PGTZ")
+    if zone != "" {
+        if !is_time_zone(zone) { fail InvalidConnector {} }
+        options = "$options -c TimeZone=$zone"
+    }
+    let extra = optional_setting("PGOPTIONS")
+    if extra == "" { return options }
+    "$options $extra"
+}
+
+fn is_time_zone(zone: str) -> bool {
+    for index in 0..std.text.len(zone) {
+        let byte = std.text.byte(zone, index)
+        if std.text.is_ascii_alnum(byte) || is_zone_punctuation(byte) { continue }
+        return false
+    }
+    true
+}
+
+fn is_zone_punctuation(byte: u8) -> bool {
+    byte == UNDERSCORE_BYTE || byte == SLASH_BYTE || byte == DASH_BYTE
+        || byte == PLUS_BYTE || byte == COLON_BYTE
+}
+
+fn find_password(settings: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let password = optional_setting("PGPASSWORD")
+    if password != "" { return password }
+    let path = password_file_path()
+    if path == "" || !has_password_file(path) { return "" }
+    match_password(read_password_file(path), settings)
+}
+
+fn has_password_file(path: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError => {
+            let _ = report_password_file()
+            false
+        }
+    }
+}
+
+fn password_file_path() -> str needs { std.sys.Env } {
+    let path = optional_setting("PGPASSFILE")
+    if path != "" { return path }
+    let home = optional_setting("HOME")
+    if home == "" { return "" }
+    "$home/.pgpass"
+}
+
+fn read_password_file(path: str) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let metadata = std.sys.Fs.stat(path)?
+        if !(metadata.kind is .File) || metadata.len > MAX_PGPASS_BYTES { return "" }
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError => report_password_file()
+        std.Malformed => report_password_file()
+    }
+}
+
+fn report_password_file() -> str needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("W_PGPASS: the password file is missing or unreadable")
+    ""
+}
+
+fn match_password(content: str, settings: Vec<str>) -> str {
+    let lines = std.text.split(content, "\n")
+    for index in 0..lines.len() {
+        if password_of_line(lines[index], settings) is .Some(password) { return password.clone() }
+    }
+    ""
+}
+
+fn password_of_line(line: str, settings: Vec<str>) -> Option<str> {
+    if std.text.starts_with(line, "#") { return .None }
+    let fields = split_password_line(line)
+    if fields.len() != PGPASS_FIELDS { return .None }
+    if !matches_server(fields[0], fields[1], settings) { return .None }
+    if !matches_field(fields[2], settings[2]) || !matches_field(fields[3], settings[3]) {
+        return .None
+    }
+    .Some(fields[4].clone())
+}
+
+fn matches_server(host: str, port: str, settings: Vec<str>) -> bool {
+    let is_local_socket = host == "localhost" && settings[0] == "/var/run/postgresql"
+    if !matches_field(host, settings[0]) && !is_local_socket { return false }
+    matches_field(port, settings[1])
+}
+
+fn matches_field(pattern: str, value: str) -> bool { pattern == "*" || pattern == value }
+
+fn split_password_line(line: str) -> Vec<str> {
+    let fields: Vec<str> = []
+    let field = std.bytes.Bytes.new()
+    let is_escaped = false
+    for index in 0..std.text.len(line) {
+        let byte = std.text.byte(line, index)
+        if !is_escaped && byte == BACKSLASH_BYTE {
+            is_escaped = true
+        } else if !is_escaped && byte == COLON_BYTE {
+            fields.push(take_text(mut field))
+        } else {
+            field.push_byte(byte)
+            is_escaped = false
+        }
+    }
+    fields.push(take_text(mut field))
+    fields
+}
+
+fn take_text(mut bytes: std.bytes.Bytes) -> str {
+    let text = std.text.from_utf8_lossy(bytes.view_of())
+    bytes.clear()
+    text
+}
+
+test "a password line matches by server, database and user" {
+    let settings: Vec<str> = ["db.local", "5432", "shop", "etl"]
+    let file = "# comment\nother:*:*:*:no\ndb.local:5432:shop:etl:a\\:b\\\\c\n*:*:*:*:late\n"
+    assert match_password(file, settings) == "a:b\\c"
+    assert match_password("db.local:5433:shop:etl:no\n", settings) == ""
+}

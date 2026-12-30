@@ -1,15 +1,16 @@
 # Database, Parquet and Word connectors
 
-Experimental Linux commands for Blood 0.0.25. SQLite is built into the executable through the official bsqlite package. PostgreSQL and Parquet commands need their client on a trusted PATH. The executable launches clients directly with argument vectors. No shell or Python is needed at runtime. File-only plans remain independent of these tools.
+Experimental Linux commands for Blood 0.0.25. SQLite and the PostgreSQL client are built into the executable through the official bsqlite and pg packages. Only the Parquet command needs a client, DuckDB, on a trusted PATH. The executable launches it directly with an argument vector. No shell or Python is needed at runtime. File-only plans remain independent of these tools.
 
 | Command | Engine or external client tested | Result |
 | --- | --- | --- |
-| blood-etl pg-export TABLE DIR | psql 16.16 | Read-only PostgreSQL snapshot or next delta |
-| blood-etl pg-load FILE TABLE | psql 16.16 | Transactional JSONB upsert |
+| blood-etl pg-export TABLE DIR | built-in pg, Blood v0.0.25, PostgreSQL 16.16 | Read-only PostgreSQL snapshot or next delta |
+| blood-etl pg-load FILE TABLE | built-in pg, Blood v0.0.25, PostgreSQL 16.16 | Transactional JSONB upsert |
 | blood-etl sqlite-load FILE DB | built-in bsqlite, Blood v0.0.25 | Transactional upsert into etl_rows |
 | blood-etl sqlite-export DB DIR | built-in bsqlite, Blood v0.0.25 | Read-only export of etl_rows |
-| blood-etl pg-load-columns FILE TABLE | psql 16.16 | Transactional upsert into [table columns](#table-columns) |
+| blood-etl pg-load-columns FILE TABLE | built-in pg, Blood v0.0.25, PostgreSQL 16.16 | Transactional upsert into [table columns](#table-columns) |
 | blood-etl sqlite-load-columns FILE DB TABLE | built-in bsqlite, Blood v0.0.25 | Transactional upsert into [table columns](#table-columns) |
+| blood-etl pg-schema TABLE | built-in pg | [Columns of a table](#inspecting-a-table) as JSON |
 | blood-etl parquet FILE DIR | DuckDB CLI 1.4.3 | Zstandard-compressed rows.parquet |
 | blood-etl docx-export FILE DIR TABLE | built-in zip and xml, Blood v0.0.25 | One table of a [Word document](#word-documents) as JSONL |
 
@@ -44,7 +45,32 @@ Compared with the previous sqlite3 3.45.1 client on one 2-vCPU Ubuntu VM with 40
 
 ## PostgreSQL
 
-Use explicit PGHOST, PGPORT, PGDATABASE and PGUSER settings. Provide credentials through the client's own configuration, such as PGPASSFILE. Do not put credentials in job files or command arguments. Use a dedicated test database first. The following example assumes two pre-existing tables.
+The client is built in. `psql` and libpq are not needed. It reads these variables, and credentials never go in job files or command arguments.
+
+| Variable | Meaning |
+| --- | --- |
+| `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` | Required. A `PGHOST` that starts with `/` is the directory of a Unix socket |
+| `PGPASSWORD`, `PGPASSFILE` | Password. Without either, `$HOME/.pgpass` is read. Lines are `host:port:database:user:password` with `*` and backslash escapes |
+| `PGSSLMODE` | `prefer` (default), `require`, `verify-full` or `disable`. A Unix socket never uses TLS |
+| `PGCONNECT_TIMEOUT` | Seconds to connect and sign in, 10 by default, at most 3600 |
+| `PGTZ` | Session time zone |
+| `PGOPTIONS` | Extra session settings, applied after the defaults, such as `-c statement_timeout=900000` |
+
+Use a dedicated test database first.
+
+> [!WARNING]
+> Blood describes its TLS and cryptography as early pre-alpha and unaudited, and says not to use them in production. The client uses them for TLS connections and for password authentication. Keep the connection on a Unix socket, the same host or a network you trust.
+
+Differences from `psql` and libpq, which earlier builds used:
+
+- TLS always checks the certificate chain and the host name against the system trust store, also with `prefer` when the server offers TLS. A self-signed certificate is refused. There is no `verify-ca`, `PGSSLROOTCERT` is refused and client certificates are not supported.
+- Password authentication is SCRAM-SHA-256. MD5 is not supported. A clear-text password is sent only when `PGSSLMODE=disable` or inside TLS.
+- TCP is IPv4 only.
+- Service files (`PGSERVICE`) and connection URIs are not read.
+
+A failure prints `E_POSTGRES` with the SQLSTATE and, when the server names them, the table, column and constraint. It never prints the server message, which can contain row values. A value that a column would store differently prints `E_TYPE_MISMATCH` with the table and column.
+
+The example below assumes two pre-existing tables.
 
 ```sql
 CREATE TABLE public.stores (id bigint PRIMARY KEY CHECK (id > 0), name text);
@@ -58,7 +84,19 @@ mkdir pg-snapshot
 ./blood-etl pg-load pg-snapshot/part-0.jsonl store_archive
 ```
 
-Use lower-case SQL identifiers in public, up to 63 bytes, starting with a letter or underscore. Export reads the whole source row under repeatable-read, read-only isolation. The client fetches 64 records at a time. psql can lose output and still exit 0, so a second query in the same snapshot returns the row count and byte length, and the export publishes nothing unless the received file matches both. In one test of 400,000 rows of about 220 bytes on a virtual machine this raised the median export time from 4.7 s to 6.0 s over seven runs each. Load stages local JSONL via psql copy in one transaction. The target requires a unique id, a JSONB payload column and permission to create temporary tables. Unchanged payloads skip updates. Triggers and other external effects need their own idempotency policy.
+Use lower-case SQL identifiers in public, up to 63 bytes, starting with a letter or underscore. Export reads the whole source row under repeatable-read, read-only isolation and streams it with `COPY`, so memory does not grow with the table. It publishes nothing unless the server reports the command complete and the received rows match its count. Load streams local JSONL with `COPY` into a temporary table and upserts it in one transaction. The target requires a unique id, a JSONB payload column and permission to create temporary tables. Unchanged payloads skip updates. Triggers and other external effects need their own idempotency policy.
+
+A connection that fails or is lost is retried up to three times after 250, 500 and 1000 ms, and the whole transaction runs again. A connection lost during `COMMIT` has an unknown outcome, which the upsert makes safe to repeat. Each statement is limited to 300 seconds by `statement_timeout`. The client does not set TCP keepalive. A server or network that stops answering without closing the connection can leave a command waiting, so give scheduled jobs their own time limit.
+
+## Inspecting a table
+
+`blood-etl pg-schema TABLE` prints the columns of a table in schema `public`, in table order. It reads only the catalog.
+
+```json
+{"table":"stores","exists":true,"has_triggers":false,"columns":[{"name":"id","declared":"bigint","json_kind":"number","required":true,"generated":false,"unique":true}]}
+```
+
+`json_kind` is the JSON form the column keeps: `number`, `boolean`, `text`, `json` or `structured` for arrays and composites. `required` means `NOT NULL` without a default. `unique` means the column alone has a primary key or unique index. [Jobs check](unified-pipeline.md#check-before-loading) their table this way before loading.
 
 ## Table columns
 
@@ -140,13 +178,24 @@ Parquet stores a BIGINT id and a UTF-8 payload containing the entire JSON object
 
 ## Failure handling and tests
 
-Success prints JSON and returns zero. Invalid connector settings return 2. Other failures return 1. Client and engine diagnostics are suppressed to keep credentials and source data out of CLI logs. External client invocations have a 300-second timeout. Only psql exit status 2 triggers up to three retries with 250, 500 and 1000 ms delays. A disconnected load can have an ambiguous commit outcome. Replays require an idempotent target.
+Success prints JSON and returns zero. Invalid connector settings return 2. Other failures return 1. Client, server and engine messages are suppressed to keep credentials and source data out of CLI logs. The DuckDB client has a 300-second timeout. Replays require an idempotent target.
 
 Run `python3 tests/connector_test.py ./blood-etl` from the repository root after building the executable. Install PostgreSQL server tools including initdb and pg_ctl, psql and the DuckDB CLI on PATH, and PyArrow for independent file verification. Python's sqlite3 module reads the SQLite output independently. Run as an unprivileged user. The test creates and stops its own temporary PostgreSQL cluster on a private Unix socket. It does not use an application database.
 
-Run `python3 tests/pending_export_test.py ./blood-etl` to check that failed exports leave no pending files. It needs no PostgreSQL server.
+`python3 tests/postgres_client_test.py ./blood-etl` covers passwords over TCP, retries, a connection cut during an export and a killed export. Run `python3 tests/pending_export_test.py ./blood-etl` to check that failed exports leave no pending files. It needs no PostgreSQL server.
 
-### Local smoke measurements
+### Built-in client against psql
+
+[postgres_benchmark.py](../benchmarks/postgres_benchmark.py) ran a version 3 job that loads 200,000 rows of four columns into an empty table, on an Ubuntu 24.04 virtual machine with PostgreSQL 16.16 on the same host over a Unix socket. It alternated the last build that used `psql` with a build that has the built-in client and a cheaper type check, five runs each.
+
+| Source | psql build, median (s) | Built-in client, median (s) | Peak RSS, psql build | Peak RSS, built-in |
+| --- | ---: | ---: | ---: | ---: |
+| CSV | 7.47 | 5.84 | 8.6 MiB | 7.1 MiB |
+| JSONL | 5.73 | 4.52 | 8.6 MiB | 7.0 MiB |
+
+The CSV runs ranged from 5.1 to 9.1 s, too widely to claim a difference. JSONL ranges did not overlap. With the old type check still in place the two clients took about the same time, so the gain comes from the check and not from the client. Peak RSS is the largest single process and excludes the server.
+
+### Earlier smoke measurements with psql
 
 On an Ubuntu 24.04 x86-64 virtual machine, the Blood 0.0.25 release build moved 100,000 synthetic rows with a numeric id and an 80-character label. Each run created a private PostgreSQL 16.16 cluster and compared all imported payloads with the source. Timings include client startup and the transfer, excluding setup and comparison. No resource quota was imposed.
 

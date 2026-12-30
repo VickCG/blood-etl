@@ -101,6 +101,8 @@ jobs:
       - run: python3 tests/connector_test.py ./blood-etl
       - run: python3 tests/postgres_columns_test.py ./blood-etl
       - run: python3 tests/unified_postgres_test.py ./blood-etl
+      - run: python3 tests/postgres_client_test.py ./blood-etl
+      - run: python3 tests/postgres_verify_test.py ./blood-etl
       - run: python3 tests/refusal_test.py ./blood-etl
       - run: python3 tests/streams_sqlite_test.py ./blood-etl
       - run: python3 tests/streams_postgres_test.py ./blood-etl

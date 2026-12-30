@@ -1,0 +1,50 @@
+namespace etl
+
+@derive(std.Json)
+pub struct Reconciliation {
+    pub rows: u64
+    pub missing: u64
+    pub different: u64
+}
+
+struct PostgresComparison {
+    pub path: str
+    pub query: str
+}
+
+fn reconcile_postgres(path: str, table: str) -> Reconciliation
+    needs { PostgresAccess }
+    fails { std.sys.IoError, std.Malformed, std.io.TooLong, std.json.Bad, ConnectorFailure, InvalidConnector } {
+    check_table(table)?
+    let columns = scan_columns(path)?
+    if columns.len() == 0 { return Reconciliation { rows: 0, missing: 0, different: 0 } }
+
+    let comparison = PostgresComparison { path: path.clone(), query: comparison_query(table, columns) }
+    let text = with_postgres({ mut conn => compare_part(mut conn, comparison) })?
+    std.json.decode<Reconciliation>(text)?
+}
+
+fn compare_part(mut conn: pg.Conn, comparison: PostgresComparison)
+    -> Result<str, pg.Error> needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    try {
+        .Ok(conn.tx({ mut session =>
+            copy_into_stage(mut session, comparison.path)?
+            first_value(session.simple_query(comparison.query)?)?
+        })?)
+    } catch {
+        std.sys.IoError => local_failure()
+        e => .Err(e)
+    }
+}
+
+fn comparison_query(table: str, columns: Vec<str>) -> str {
+    let changed = value_columns(columns)
+    let stored = "ROW(${join_names(changed, "destination.")})::text"
+    let staged = "ROW(${join_names(changed, "typed.")})::text"
+    let missing = "count(*) FILTER (WHERE destination.\"id\" IS NULL)"
+    let found = "destination.\"id\" IS NOT NULL"
+    let different = "count(*) FILTER (WHERE $found AND $stored IS DISTINCT FROM $staged)"
+    let counts = "'rows', count(*), 'missing', $missing, 'different', $different"
+    let target = "public.\"$table\" AS destination ON destination.\"id\" = typed.\"id\""
+    "SELECT json_build_object($counts) FROM ${typed_rows(table)} LEFT JOIN $target"
+}
