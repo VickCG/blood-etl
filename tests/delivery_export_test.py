@@ -37,7 +37,7 @@ def exported_attempt(root):
     state = applied(empty_state(), passed)
 
     later = [shop("001", name="Renamed, \"Quoted\" Tea"), shop("002"), shop("=1+1"),
-             shop("004", name=" ")]
+             shop("004", name=" "), shop("002", name="Another Name")]
     attempt = build_period(root, "second", later, state=state, thresholds=RELAXED)
     return attempt, process(BINARY, attempt, code=3)
 
