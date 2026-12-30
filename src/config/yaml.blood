@@ -41,12 +41,12 @@ fn config_scalar(document: yaml.Doc, node: yaml.NodeId) -> str fails { InvalidPl
     if document.is_null(node) { return "null" }
     if document.as_bool(node) is .Some(value) { return std.json.encode(value) }
     if document.as_i64(node) is .Some(value) { return std.json.encode(value) }
-    if document.as_f64(node) is .Some(_) || is_plain_integer(document, node) { fail InvalidPlan {} }
+    if document.as_f64(node) is .Some(_) || is_unquoted_integer(document, node) { fail InvalidPlan {} }
     if document.as_str(node) is .Some(value) { return std.json.encode(value) }
     fail InvalidPlan {}
 }
 
-fn is_plain_integer(document: yaml.Doc, node: yaml.NodeId) -> bool {
+fn is_unquoted_integer(document: yaml.Doc, node: yaml.NodeId) -> bool {
     if !(document.scalar_style(node) is .Plain) { return false }
     let .Some(text) = document.as_str(node) else { return false }
     is_integer_literal(text)
