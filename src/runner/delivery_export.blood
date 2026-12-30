@@ -1,0 +1,163 @@
+namespace etl
+
+const CSV_DIRECTORY: str = "exports"
+const CSV_FILE_MODE: u32 = 384
+const CSV_FLUSH_BYTES: u64 = 262_144
+const EXPORTED_CONTRACT_MAJOR: str = "2."
+
+@derive(std.Json)
+pub struct ExportedFile {
+    pub path: str
+    pub bytes: u64
+    pub rows: u64
+    pub sha256: str
+}
+
+@derive(std.Json)
+pub struct ExportIndex {
+    pub manifest_sha256: str
+    pub files: Vec<ExportedFile>
+}
+
+pub struct CsvTable {
+    pub stream: str
+    pub columns: Vec<str>
+    pub buffer: std.bytes.Bytes
+    pub rows: u64
+}
+
+fn exported_streams() -> Vec<str> { ["changes", "review", "rejected"] }
+
+fn export_columns(stream: str) -> Vec<str> {
+    if stream == "changes" {
+        return [
+            "source_record_id", "entity_key", "classification", "formatting_only", "actionable",
+            "needs_review", "changed_fields", "reasons", "before_ref", "after_ref",
+            "decision_refs", "rules_version"
+        ]
+    }
+    if stream == "review" {
+        return [
+            "case_id", "kind", "subject", "fingerprint", "reasons", "revision", "actions",
+            "blocking", "refs", "members"
+        ]
+    }
+    ["row", "evidenceRef", "code", "field"]
+}
+
+fn push_csv_line(mut buffer: std.bytes.Bytes, values: Vec<str>) {
+    let cells: Vec<str> = []
+    for index in 0..values.len() { cells.push(csv_cell(values[index])) }
+    buffer.push_str(std.text.join(cells, ","))
+    buffer.push_str("\r\n")
+}
+
+fn exported_value(record: std.json.DocNode, column: str) -> str {
+    let .Some(member) = record.get(column) else { return "" }
+    if member.is_null() { return "" }
+    member_text(record, column)
+}
+
+fn record_values(record: str, columns: Vec<str>) -> Vec<str> fails { std.json.Bad } {
+    let document = std.json.Doc.parse(record)?
+    let root = document.root()
+    let values: Vec<str> = []
+    for index in 0..columns.len() { values.push(exported_value(root, columns[index])) }
+    values
+}
+
+fn append_rows(path: str, output: std.sys.AtomicFile, mut table: CsvTable)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
+    let part = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move part)
+    let cursor = new_cursor(0)
+
+    while next_record(part, mut cursor, "jsonl")? is .Some(record) {
+        push_csv_line(mut table.buffer, record_values(record, table.columns)?)
+        table.rows += 1
+        if table.buffer.len() < CSV_FLUSH_BYTES { continue }
+        std.sys.AtomicFile.write_all(output, table.buffer.view_of())?
+        table.buffer.clear()
+    }
+}
+
+fn append_parts(root: str, output: std.sys.AtomicFile, mut table: CsvTable)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
+    let index = std.sys.Fs.open("$root/parts.jsonl", .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move index)
+    let cursor = new_cursor(0)
+
+    while next_record(index, mut cursor, "jsonl")? is .Some(line) {
+        let entry = std.json.decode<PartEntry>(line)?
+        if entry.stream != table.stream { continue }
+        append_rows("$root/${entry.path}", output, mut table)?
+    }
+    std.sys.AtomicFile.write_all(output, table.buffer.view_of())?
+}
+
+fn fill_table(root: str, move output: std.sys.AtomicFile, mut table: CsvTable)
+    -> std.sys.AtomicFile
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict } {
+    errdefer std.sys.AtomicFile.abort(move output)
+    append_parts(root, output, mut table)?
+    output
+}
+
+fn export_table(directory: str, stream: str)
+    -> ExportedFile needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    let path = "$CSV_DIRECTORY/$stream.csv"
+    let table = CsvTable {
+        stream: stream.clone(), columns: export_columns(stream), buffer: std.bytes.Bytes.new(),
+        rows: 0
+    }
+    push_csv_line(mut table.buffer, export_columns(stream))
+
+    let output = std.sys.AtomicFile.create("$directory/$path", CSV_FILE_MODE)?
+    let filled = fill_table(delivery_root(directory), move output, mut table)?
+    std.sys.AtomicFile.commit_durable(move filled, .Stable)?
+
+    let (digest, bytes) = sha256_file("$directory/$path", MAX_SNAPSHOT_BYTES)?
+    ExportedFile { path: path.clone(), bytes: bytes, rows: table.rows, sha256: digest }
+}
+
+fn require_exported_contract(manifest: str) fails { std.json.Bad, DeliveryRefused } {
+    let document = std.json.Doc.parse(manifest)?
+    let version = member_text(document.root(), "contract_version")
+    if !std.text.starts_with(version, EXPORTED_CONTRACT_MAJOR) {
+        fail DeliveryRefused { code: "E_CONTRACT" }
+    }
+}
+
+fn published_manifest(directory: str)
+    -> (PolicyManifest, str) needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, DeliveryRefused } {
+    if !std.sys.Fs.exists(manifest_path(directory))? { fail state_refused() }
+    let text = read_bounded_text(manifest_path(directory), MAX_METADATA_BYTES)?
+    require_exported_contract(text)?
+    let digest = hex_digest(text)
+    (std.json.decode<PolicyManifest>(text)?, digest)
+}
+
+fn export_delivery(directory: str)
+    -> ExportIndex needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    let lock = std.sys.Fs.open(directory, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+    let (manifest, digest) = published_manifest(directory)?
+    verify_delivery_files(delivery_root(directory), manifest.files)?
+    ensure_durable_directory(directory, CSV_DIRECTORY)?
+
+    let streams = exported_streams()
+    let files: Vec<ExportedFile> = []
+    for at in 0..streams.len() { files.push(export_table(directory, streams[at])?) }
+
+    let index = ExportIndex { manifest_sha256: digest, files: files }
+    let document = std.json.encode(index.clone())
+    let _ = write_metadata("$directory/$CSV_DIRECTORY", "index.json", document)?
+    index
+}

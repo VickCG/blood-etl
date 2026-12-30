@@ -7,6 +7,7 @@ Notable changes to this project.
 ### Added
 
 - `bundle JOB` publishes an immutable delivery of store records: candidates, rejects, duplicates, changes against a previous snapshot, review cases, a quality report and a manifest written last. `bundle-check`, `bundle-preview` and `bundle-status` inspect a job without publishing. See [file delivery](docs/file-exchange.md).
+- In development: `bundle-export DIR` writes the changes, review cases and rejects of a version 2 delivery as CSV files with their digests. See [CSV exports](docs/processing-policy.md#csv-exports).
 - An optional [MCP server](mcp/README.md) runs registered delivery jobs over stdio.
 - In development: a delivery job of version 2 reads a YAML [processing policy](docs/processing-policy.md) with field mappings, search keys and address lookups against an administrative directory. A policy with `quality` and `comparison` sections makes `bundle` publish a delivery of contract 2.1: changes against an approved baseline, review cases, optional match suggestions, a quality verdict and write intents that stay empty while the period is held. Without those sections only `bundle --development` works and writes a held delivery of contract 2.0.
 - The delivery commands block socket creation with a seccomp filter and stop with `E_SANDBOX` where it cannot be installed. See [the decision](docs/engineering.md#decision-the-delivery-commands-cannot-create-sockets).
