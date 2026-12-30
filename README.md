@@ -240,6 +240,12 @@ blood pkg fetch
 blood build --release -o blood-etl
 ```
 
+On Blood 0.0.25, omitting `--release` produced a byte-identical executable in our Linux build. To benchmark optimization level 3 and full link-time optimization on your workload, build a second executable and run each build with the same input and a fresh output directory.
+
+```sh
+blood build --opt 3 --lto full -o blood-etl-lto
+```
+
 ## Documentation
 
 | Read this | To |
