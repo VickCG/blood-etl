@@ -1,5 +1,6 @@
 namespace etl
 
+const DEVELOPMENT_FLAG: str = "--development"
 const DELIVERY_PLAN_HINT: str = "hint: the job or its plan breaks the delivery contract"
 const DELIVERY_REFUSAL_HINT: str = "hint: no delivery was published. See docs/file-exchange.md for this code"
 
@@ -11,7 +12,9 @@ fn is_delivery_command(command: str) -> bool {
 fn has_delivery_arguments(arguments: Vec<str>) -> bool {
     let command = arguments[0].clone()
     if command == "bundle" {
-        return arguments.len() == 2 || (arguments.len() == 3 && arguments[2] == "--progress")
+        if arguments.len() == 2 { return true }
+        if arguments.len() != 3 { return false }
+        return arguments[2] == "--progress" || arguments[2] == DEVELOPMENT_FLAG
     }
     if command == "bundle-preview" { return arguments.len() == 3 }
     arguments.len() == 2
@@ -34,7 +37,7 @@ fn load_request(path: str, shows_progress: bool)
     -> DeliveryRequest needs { std.sys.Fs }
     fails { InvalidPlan, std.sys.IoError, DeliveryRefused } {
     let job = read_job_file(path)?
-    let _ = verify_file(job, job.plan, "E_PLAN_DIGEST")?
+    let _ = verify_file(job.directory, job.plan, "E_PLAN_DIGEST")?
     let mapping = parse_mapping(load_document(attempt_path(job, job.plan))?)?
     DeliveryRequest { job: job, mapping: mapping, shows_progress: shows_progress }
 }
@@ -65,7 +68,10 @@ fn dispatch_delivery(arguments: Vec<str>)
     } {
     let command = arguments[0].clone()
     let target = arguments[1].clone()
-    if command == "bundle" { return publish_request(target, arguments.len() == 3)? }
+    if command == "bundle" {
+        if arguments.len() == 3 && arguments[2] == DEVELOPMENT_FLAG { return run_usage() }
+        return publish_request(target, arguments.len() == 3)?
+    }
     if command == "bundle-status" {
         print_result(std.json.encode(read_attempt_status(target)?))?
         return 0
@@ -89,8 +95,13 @@ fn run_delivery_command(arguments: Vec<str>)
     if !has_delivery_arguments(arguments) { return run_usage() }
     if !has_denied_network() { return refuse_delivery("E_SANDBOX") }
     try {
-        dispatch_delivery(arguments)?
+        if is_policy_command(arguments) {
+            dispatch_policy(arguments)?
+        } else {
+            dispatch_delivery(arguments)?
+        }
     } catch {
+        PolicyRefused { code, field } => refuse_policy_command(code, field),
         InvalidPlan => {
             report_failure("E_PLAN: invalid delivery job", DELIVERY_PLAN_HINT)
             EXIT_USAGE

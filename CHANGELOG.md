@@ -8,6 +8,7 @@ Notable changes to this project.
 
 - `bundle JOB` publishes an immutable delivery of store records: candidates, rejects, duplicates, changes against a previous snapshot, review cases, a quality report and a manifest written last. `bundle-check`, `bundle-preview` and `bundle-status` inspect a job without publishing. See [file delivery](docs/file-exchange.md).
 - An optional [MCP server](mcp/README.md) runs registered delivery jobs over stdio.
+- In development: a delivery job of version 2 reads a YAML [processing policy](docs/processing-policy.md) with field mappings and search keys. `bundle-check` and `bundle-preview` work. `bundle --development` writes a delivery of contract 2.0 that is always held, and plain `bundle` refuses the job, so nothing can be published yet.
 - The delivery commands block socket creation with a seccomp filter and stop with `E_SANDBOX` where it cannot be installed. See [the decision](docs/engineering.md#decision-the-delivery-commands-cannot-create-sockets).
 - `source_columns` reads selected columns from a wider CSV file.
 - `docx-export FILE DIR TABLE` writes a table of a Word `.docx` file to JSONL, and refuses tables it cannot read without losing or guessing a value.

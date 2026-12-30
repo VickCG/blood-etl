@@ -1,0 +1,2 @@
+{"row":1,"evidenceRef":"period-2-1","candidate":{"sourceRecordId":"001","countryCode":"VN","name":"Sample A","address":"10 Example Road"},"keys":{"name_key":"sample a","address_key":"10 example road","search_address":"10 example road"}}
+{"row":4,"evidenceRef":"period-2-4","candidate":{"sourceRecordId":"004","countryCode":"VN","name":"Sample D","address":"40 Example Road"},"keys":{"name_key":"sample d","address_key":"40 example road","search_address":"40 example road"}}

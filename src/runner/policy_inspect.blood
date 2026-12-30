@@ -1,0 +1,80 @@
+namespace etl
+
+@derive(std.Json)
+pub struct PolicyCheck {
+    pub valid: bool
+    pub mode: str
+    pub input_bytes: u64
+    pub features: Vec<str>
+    pub contract: str
+    pub rules_version: str
+}
+
+pub struct PolicyRequest {
+    pub job: PolicyJob
+    pub policy: Policy
+}
+
+fn verify_bound_file(directory: str, bound: BoundFile, code: str)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let path = "$directory/${bound.file.path}"
+    if !std.sys.Fs.exists(path)? { fail DeliveryRefused { code: code.clone() } }
+    let (digest, bytes) = sha256_file(path, MAX_SNAPSHOT_BYTES)?
+    if digest != bound.file.sha256 || bytes != bound.bytes {
+        fail DeliveryRefused { code: code.clone() }
+    }
+}
+
+fn verify_references(job: PolicyJob)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    for index in 0..job.references.len() {
+        verify_bound_file(job.directory, job.references[index].bound, "E_INPUT_CHANGED")?
+    }
+}
+
+fn verify_policy_inputs(job: PolicyJob)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    verify_bound_file(job.directory, job.input, "E_INPUT_CHANGED")?
+    if job.baseline is .Some(baseline) {
+        verify_bound_file(job.directory, baseline.bound, "E_BASELINE")?
+    }
+    if job.decisions is .Some(decisions) {
+        verify_bound_file(job.directory, decisions.bound, "E_INPUT_CHANGED")?
+    }
+    verify_references(job)?
+}
+
+fn policy_setup(request: PolicyRequest) -> IngestSetup {
+    IngestSetup {
+        directory: request.job.directory.clone(),
+        evidence_prefix: request.job.evidence_prefix.clone(),
+        mapping: request.policy.mapping.clone(),
+        keys: .Derived(request.policy.derivations.clone())
+    }
+}
+
+fn sample_policy_input(request: PolicyRequest, limit: u64)
+    -> Ingest needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    verify_policy_inputs(request.job)?
+    let input_path = "${request.job.directory}/${request.job.input.file.path}"
+    sample_source(input_path, policy_setup(request), limit)?
+}
+
+fn check_policy_request(request: PolicyRequest)
+    -> PolicyCheck needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    let _ = sample_policy_input(request, 0)?
+    PolicyCheck {
+        valid: true, mode: request.job.mode.clone(), input_bytes: request.job.input.bytes,
+        features: ["preview"], contract: POLICY_CONTRACT_VERSION.clone(),
+        rules_version: request.policy.mapping.rules_version.clone()
+    }
+}
+
+fn preview_policy_request(request: PolicyRequest, limit: u64)
+    -> str needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    let ingest = sample_policy_input(request, limit)?
+    "{\"evaluation\":\"sample\",${render_samples(ingest)}}"
+}

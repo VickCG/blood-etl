@@ -1,0 +1,139 @@
+namespace etl
+
+const POLICY_PRODUCER_BUILD: str = "blood-etl processing 1"
+const RULES_NOT_IMPLEMENTED: str = "RULES_NOT_IMPLEMENTED"
+
+@derive(std.Json)
+pub struct ReferenceDigest {
+    pub table: str
+    pub revision: str
+    pub sha256: str
+}
+
+@derive(std.Json)
+pub struct PolicyManifest {
+    pub contract_version: str
+    pub producer: Producer
+    pub run_id: str
+    pub attempt_id: str
+    pub sequence: u64
+    pub workspace_id: str
+    pub source_id: str
+    pub snapshot_id: str
+    pub mode: str
+    pub rules_version: str
+    pub baseline_id: Option<str>
+    pub baseline_revision: Option<u64>
+    pub decisions_revision: Option<u64>
+    pub job_sha256: str
+    pub input_sha256: str
+    pub policy_sha256: str
+    pub baseline_sha256: Option<str>
+    pub decisions_sha256: Option<str>
+    pub references: Vec<ReferenceDigest>
+    pub completion: str
+    pub files: ManifestFiles
+}
+
+@derive(std.Json)
+pub struct PolicyQuality {
+    pub status: str
+    pub reasons: Vec<str>
+    pub coverage: str
+    pub counts: IngestCounts
+}
+
+@derive(std.Json)
+pub struct PolicySummary {
+    pub run_id: str
+    pub mode: str
+    pub counts: IngestCounts
+    pub streams: Vec<StreamTotal>
+}
+
+fn policy_streams() -> Vec<str> { ["candidates", "rejected"] }
+
+fn policy_baseline_id(job: PolicyJob) -> Option<str> {
+    let .Some(baseline) = job.baseline else { return .None }
+    .Some(baseline.id.clone())
+}
+
+fn policy_baseline_revision(job: PolicyJob) -> Option<u64> {
+    let .Some(baseline) = job.baseline else { return .None }
+    .Some(baseline.revision)
+}
+
+fn policy_baseline_digest(job: PolicyJob) -> Option<str> {
+    let .Some(baseline) = job.baseline else { return .None }
+    .Some(baseline.bound.file.sha256.clone())
+}
+
+fn policy_decisions_revision(job: PolicyJob) -> Option<u64> {
+    let .Some(decisions) = job.decisions else { return .None }
+    .Some(decisions.revision)
+}
+
+fn policy_decisions_digest(job: PolicyJob) -> Option<str> {
+    let .Some(decisions) = job.decisions else { return .None }
+    .Some(decisions.bound.file.sha256.clone())
+}
+
+fn reference_digests(job: PolicyJob) -> Vec<ReferenceDigest> {
+    let digests: Vec<ReferenceDigest> = []
+    for index in 0..job.references.len() {
+        digests.push(ReferenceDigest {
+            table: job.references[index].table.clone(),
+            revision: job.references[index].revision.clone(),
+            sha256: job.references[index].bound.file.sha256.clone()
+        })
+    }
+    digests
+}
+
+fn build_policy_manifest(request: PolicyRequest, files: ManifestFiles) -> PolicyManifest {
+    let job = request.job
+    PolicyManifest {
+        contract_version: POLICY_CONTRACT_VERSION.clone(),
+        producer: Producer { name: "blood-etl", build: POLICY_PRODUCER_BUILD.clone() },
+        run_id: job.identity.run_id.clone(), attempt_id: job.identity.attempt_id.clone(),
+        sequence: job.identity.sequence, workspace_id: job.identity.workspace_id.clone(),
+        source_id: job.identity.source_id.clone(), snapshot_id: job.identity.snapshot_id.clone(),
+        mode: job.mode.clone(), rules_version: request.policy.mapping.rules_version.clone(),
+        baseline_id: policy_baseline_id(job), baseline_revision: policy_baseline_revision(job),
+        decisions_revision: policy_decisions_revision(job), job_sha256: job.fingerprint.clone(),
+        input_sha256: job.input.file.sha256.clone(),
+        policy_sha256: job.policy.file.sha256.clone(),
+        baseline_sha256: policy_baseline_digest(job),
+        decisions_sha256: policy_decisions_digest(job), references: reference_digests(job),
+        completion: "complete", files: files.clone()
+    }
+}
+
+fn build_policy_summary(job: PolicyJob, checkpoint: Checkpoint) -> PolicySummary {
+    let names = policy_streams()
+    let streams: Vec<StreamTotal> = []
+    for index in 0..names.len() { streams.push(stream_total(checkpoint.parts, names[index])) }
+
+    PolicySummary {
+        run_id: job.identity.run_id.clone(), mode: job.mode.clone(),
+        counts: checkpoint.counts, streams: streams
+    }
+}
+
+fn publish_held_delivery(request: PolicyRequest, checkpoint: Checkpoint)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let job = request.job
+    let root = delivery_root(job.directory)
+    let report = PolicyQuality {
+        status: QUALITY_HOLD.clone(), reasons: [RULES_NOT_IMPLEMENTED.clone()],
+        coverage: job.coverage.clone(), counts: checkpoint.counts
+    }
+    let quality = write_metadata(root, "quality.json", std.json.encode(report))?
+    let totals = build_policy_summary(job, checkpoint)
+    let summary = write_metadata(root, "summary.json", std.json.encode(totals))?
+    let parts = write_part_index(root, policy_streams(), checkpoint.parts)?
+
+    let files = ManifestFiles { parts: parts, quality: quality, summary: summary }
+    let manifest = build_policy_manifest(request, files)
+    let _ = write_metadata(root, "manifest.json", std.json.encode(manifest))?
+}

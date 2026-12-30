@@ -59,6 +59,15 @@ fn summary_counts(root: str)
     std.json.decode<SummaryReport>(text)?.counts
 }
 
+fn verify_delivery_files(root: str, files: ManifestFiles)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    verify_file_digest(root, files.parts)?
+    verify_file_digest(root, files.quality)?
+    verify_file_digest(root, files.summary)?
+    verify_indexed_parts(root)?
+}
+
 fn verify_delivery(job: DeliveryJob)
     -> DeliveryResult needs { std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
@@ -66,10 +75,7 @@ fn verify_delivery(job: DeliveryJob)
     let (manifest, digest) = read_manifest(job.directory)?
     if manifest.job_sha256 != job.fingerprint { fail DeliveryRefused { code: "E_IDENTITY" } }
 
-    verify_file_digest(root, manifest.files.parts)?
-    verify_file_digest(root, manifest.files.quality)?
-    verify_file_digest(root, manifest.files.summary)?
-    verify_indexed_parts(root)?
+    verify_delivery_files(root, manifest.files)?
 
     DeliveryResult {
         run_id: manifest.run_id.clone(), attempt_id: manifest.attempt_id.clone(),
