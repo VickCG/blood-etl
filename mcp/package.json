@@ -1,0 +1,28 @@
+{
+  "name": "blood-etl-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MCP stdio server that runs registered Blood ETL file delivery jobs",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "blood-etl-mcp": "dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/test/*.test.js\""
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
+    "@types/node": "24.19.5",
+    "typescript": "7.1.2"
+  }
+}

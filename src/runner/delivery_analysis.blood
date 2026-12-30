@@ -1,0 +1,186 @@
+namespace etl
+
+pub struct Analysis {
+    pub run_id: str
+    pub baseline_id: Option<str>
+    pub rules_version: str
+    pub coverage_is_complete: bool
+    pub is_comparison: bool
+    pub duplicates: StreamWriter
+    pub changes: StreamWriter
+    pub review: StreamWriter
+    pub entries: Vec<PartEntry>
+    pub tally: Tally
+}
+
+pub struct SortedSide {
+    pub cursor: Cursor
+    pub head: Option<SortedLine>
+}
+
+fn advance_side(input: std.os.Fd, mut side: SortedSide)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    side.head = .None
+    if next_record(input, mut side.cursor, "jsonl")? is .Some(line) {
+        side.head = .Some(split_sorted_line(line)?)
+    }
+}
+
+fn side_has_key(side: SortedSide, key: str) -> bool {
+    let .Some(head) = side.head else { return false }
+    head.key == key
+}
+
+fn smallest_key(current: SortedSide, previous: SortedSide) -> str {
+    let .Some(first) = current.head else {
+        let .Some(only) = previous.head else { return "" }
+        return only.key.clone()
+    }
+    let .Some(second) = previous.head else { return first.key.clone() }
+    if std.text.cmp(second.key, first.key) is .Less { return second.key.clone() }
+    first.key.clone()
+}
+
+fn flush_full_stream(mut writer: StreamWriter, mut entries: Vec<PartEntry>)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    if is_part_full(writer) { seal_stream_part(mut writer, mut entries)? }
+}
+
+fn duplicate_line(view: EntityView, classification: str) -> str {
+    let head = "{\"key\":${std.json.encode(view.id)},\"row\":${view.row}"
+    let reference = "\"evidenceRef\":${std.json.encode(view.reference)}"
+    let tail = "\"reason\":\"SAME_SOURCE_KEY\",\"classification\":\"$classification\"}"
+    "$head,$reference,$tail"
+}
+
+fn add_member(mut group: Group, member: EntityView, mut analysis: Analysis)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    group.members += 1
+    if group.members == 2 {
+        push_stream_line(mut analysis.duplicates, duplicate_line(group.first, "first"))?
+    }
+    let is_exact = member.candidate == group.first.candidate
+    let classification = if is_exact { "exact" } else { "conflicting" }
+    push_stream_line(mut analysis.duplicates, duplicate_line(member, classification))?
+    if !is_exact && group.conflict is .None { group.conflict = .Some(member.clone()) }
+    flush_full_stream(mut analysis.duplicates, mut analysis.entries)?
+}
+
+fn take_current_group(input: std.os.Fd, mut side: SortedSide, mut analysis: Analysis)
+    -> Group needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    let .Some(head) = side.head else { fail DeliveryRefused { code: "E_STATE" } }
+    let key = head.key.clone()
+    let group = Group { first: parse_view(head.record)?, members: 1, conflict: .None }
+    advance_side(input, mut side)?
+
+    while side_has_key(side, key) {
+        add_member(mut group, parse_side_view(side)?, mut analysis)?
+        advance_side(input, mut side)?
+    }
+    group
+}
+
+fn parse_side_view(side: SortedSide) -> EntityView fails { std.json.Bad, DeliveryRefused } {
+    let .Some(head) = side.head else { fail DeliveryRefused { code: "E_STATE" } }
+    parse_view(head.record)?
+}
+
+fn take_baseline_view(input: std.os.Fd, mut side: SortedSide)
+    -> EntityView needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    let .Some(head) = side.head else { fail DeliveryRefused { code: "E_STATE" } }
+    let key = head.key.clone()
+    let view = parse_view(head.record)?
+    advance_side(input, mut side)?
+    if side_has_key(side, key) { fail baseline_refused() }
+    view
+}
+
+fn count_group(mut tally: Tally, group: Group) {
+    tally.unique_keys += 1
+    if group.members > 1 {
+        tally.duplicate_keys += 1
+        tally.duplicate_members += group.members
+    }
+    if group.conflict is .Some(_) { tally.conflict_keys += 1 }
+}
+
+fn count_change(mut tally: Tally, change: Change) {
+    match change.classification.clone() {
+        "ADDED" => { tally.added += 1 }
+        "CHANGED" => { tally.changed += 1 }
+        "MISSING" => { tally.missing += 1 }
+        "CONFLICT" => { tally.conflict += 1 }
+        _ => { tally.unchanged += 1 }
+    }
+    if change.formatting_only { tally.formatting_only += 1 }
+}
+
+fn record_entity(mut analysis: Analysis, current: Option<Group>, previous: Option<EntityView>)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    if current is .Some(group) { count_group(mut analysis.tally, group) }
+    if previous is .Some(_) { analysis.tally.baseline_records += 1 }
+    if !analysis.is_comparison { return }
+
+    let change = compare_entity(current, previous, analysis.coverage_is_complete)
+    count_change(mut analysis.tally, change)
+    if change.classification == "UNCHANGED" { return }
+
+    let entity = EntityPair { current: current.clone(), previous: previous.clone() }
+    push_stream_line(mut analysis.changes, change_line(analysis, entity, change))?
+    flush_full_stream(mut analysis.changes, mut analysis.entries)?
+    if !change.needs_review { return }
+
+    analysis.tally.review += 1
+    push_stream_line(mut analysis.review, review_line(analysis, entity, change))?
+    flush_full_stream(mut analysis.review, mut analysis.entries)?
+}
+
+fn join_next(current: std.os.Fd, previous: std.os.Fd, mut join: JoinState)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    let key = smallest_key(join.current, join.previous)
+    let group: Option<Group> = if side_has_key(join.current, key) {
+        .Some(take_current_group(current, mut join.current, mut join.analysis)?)
+    } else {
+        .None
+    }
+    let before: Option<EntityView> = if side_has_key(join.previous, key) {
+        .Some(take_baseline_view(previous, mut join.previous)?)
+    } else {
+        .None
+    }
+    record_entity(mut join.analysis, group, before)?
+}
+
+pub struct JoinState {
+    pub current: SortedSide
+    pub previous: SortedSide
+    pub analysis: Analysis
+}
+
+fn join_sorted(current: std.os.Fd, previous: std.os.Fd, mut join: JoinState)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    advance_side(current, mut join.current)?
+    advance_side(previous, mut join.previous)?
+    while join.current.head is .Some(_) || join.previous.head is .Some(_) {
+        join_next(current, previous, mut join)?
+    }
+}
+
+fn join_files(current_path: str, previous_path: str, mut join: JoinState)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    let current = std.sys.Fs.open(current_path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move current)
+    let previous = std.sys.Fs.open(previous_path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move previous)
+    join_sorted(current, previous, mut join)?
+
+    seal_stream_part(mut join.analysis.duplicates, mut join.analysis.entries)?
+    seal_stream_part(mut join.analysis.changes, mut join.analysis.entries)?
+    seal_stream_part(mut join.analysis.review, mut join.analysis.entries)?
+}

@@ -1,0 +1,74 @@
+namespace etl
+
+const MAX_SOURCE_NAME_BYTES: u64 = 256
+
+fn parse_mapping(raw: str) -> Mapping fails { InvalidPlan } {
+    try {
+        build_mapping(raw)?
+    } catch {
+        _ => { fail InvalidPlan {} }
+    }
+}
+
+fn build_mapping(raw: str) -> Mapping fails { std.json.Bad, InvalidPlan } {
+    let document = std.json.Doc.parse(raw)?
+    let root = document.root()
+    check_keys(root, [
+        "version", "rules_version", "format", "columns", "extra_columns", "fold_accents"
+    ])?
+    if require_member(root, "version")?.as_u64() != .Some(SNAPSHOT_PLAN_VERSION) {
+        fail InvalidPlan {}
+    }
+    let format = require_text(root, "format")?
+    if !valid_format(format) { fail InvalidPlan {} }
+
+    Mapping {
+        rules_version: require_identifier(root, "rules_version")?,
+        format: format,
+        columns: map_store_columns(require_member(root, "columns")?)?,
+        ignores_extra_columns: ignores_extras(root)?,
+        folds_accents: read_flag(root, "fold_accents")?
+    }
+}
+
+fn ignores_extras(root: std.json.DocNode) -> bool fails { InvalidPlan } {
+    let policy = read_text_or(root, "extra_columns", "reject")?
+    if policy != "reject" && policy != "ignore" { fail InvalidPlan {} }
+    policy == "ignore"
+}
+
+fn map_store_columns(node: std.json.DocNode) -> Vec<str> fails { InvalidPlan } {
+    check_keys(node, [
+        "sourceRecordId", "countryCode", "name", "address", "latitude", "longitude"
+    ])?
+    let columns: Vec<str> = []
+    let used: Map<str, bool> = std.Map.new()
+
+    for index in 0..STORE_FIELD_COUNT {
+        let source = read_text_or(node, store_field_name(index), "")?
+        check_source_name(source, index)?
+        if source != "" && used.contains_str(source) { fail InvalidPlan {} }
+        used.put(source.clone(), true)
+        columns.push(source)
+    }
+    if (columns[4] == "") != (columns[5] == "") { fail InvalidPlan {} }
+    columns
+}
+
+fn check_source_name(source: str, index: u64) fails { InvalidPlan } {
+    if source == "" && index < REQUIRED_STORE_FIELDS { fail InvalidPlan {} }
+    if std.text.len(source) > MAX_SOURCE_NAME_BYTES { fail InvalidPlan {} }
+}
+
+test "a mapping names every required field once" {
+    let head = r#""version":1,"rules_version":"r1","format":"csv""#
+    let fields = r#""sourceRecordId":"a","countryCode":"b","name":"c","address":"d""#
+    let good: Option<Mapping> = try parse_mapping("{$head,\"columns\":{$fields}}")
+    let half: Option<Mapping> = try parse_mapping("{$head,\"columns\":{$fields,\"latitude\":\"e\"}}")
+    let twice: Option<Mapping> = try parse_mapping(
+        "{$head,\"columns\":{$fields,\"latitude\":\"a\",\"longitude\":\"f\"}}"
+    )
+    assert good is .Some(mapping) && mapping.columns.len() == 6 && !mapping.ignores_extra_columns
+    assert half is .None
+    assert twice is .None
+}

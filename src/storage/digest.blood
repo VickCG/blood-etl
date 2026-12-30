@@ -1,0 +1,44 @@
+namespace etl
+
+const SHA256_BYTES: u64 = 32
+
+fn hex_digest(bytes: [u8]) -> str {
+    let digest = std.crypto.sha256(bytes)
+    let text = ""
+    std.enc.push_hex_in(mut text, digest, SHA256_BYTES, .Lower)
+    text
+}
+
+fn sha256_file(path: str, limit: u64)
+    -> (str, u64) needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move file)
+    let metadata = std.sys.Fs.stat_fd(file)?
+    if !(metadata.kind is .File) { fail DeliveryRefused { code: "E_SOURCE_KIND" } }
+    if metadata.len > limit { fail DeliveryRefused { code: "E_LIMIT" } }
+
+    let digest = std.crypto.Sha256.new()
+    let chunk = std.bytes.Bytes.new()
+    let offset: u64 = 0
+    while std.sys.Fs.read_at(file, offset, READ_CHUNK_BYTES, mut chunk)? > 0 {
+        std.crypto.Sha256.update(mut digest, chunk.view_of())
+        offset += chunk.len()
+        if offset > limit { fail DeliveryRefused { code: "E_LIMIT" } }
+        chunk.clear()
+    }
+
+    let finished = std.crypto.Sha256.finish(mut digest)
+    let text = ""
+    std.enc.push_hex_in(mut text, finished, SHA256_BYTES, .Lower)
+    (text, offset)
+}
+
+fn read_bounded_text(path: str, limit: u64)
+    -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, DeliveryRefused } {
+    if std.sys.Fs.lstat(path)?.len > limit { fail DeliveryRefused { code: "E_LIMIT" } }
+    std.sys.Fs.read_text(path)?
+}
+
+test "digests match the published SHA-256 vector" {
+    assert hex_digest("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}

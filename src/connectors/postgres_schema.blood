@@ -1,0 +1,134 @@
+namespace etl
+
+@derive(std.Json)
+pub struct ColumnInfo {
+    pub name: str
+    pub declared: str
+    pub json_kind: str
+    pub required: bool
+    pub generated: bool
+    pub unique: bool
+}
+
+@derive(std.Json)
+pub struct TableSchema {
+    pub table: str
+    pub exists: bool
+    pub has_triggers: bool
+    pub columns: Vec<ColumnInfo>
+}
+
+fn inspect_postgres(table: str) -> TableSchema
+    needs { PostgresAccess } fails { std.json.Bad, ConnectorFailure, InvalidConnector } {
+    check_table(table)?
+    let query = schema_query(table)
+    let text = with_postgres({ mut conn => query_text(mut conn, query) })?
+    std.json.decode<TableSchema>(text)?
+}
+
+fn preflight_postgres(job: Job)
+    needs { PostgresAccess } fails { std.json.Bad, ConnectorFailure, InvalidConnector } {
+    let schema = inspect_postgres(job.target.table)?
+    let problems = schema_problems(schema, job.pipeline.plan.columns, job.pipeline.rules)
+    if problems.len() == 0 { return }
+    for index in 0..problems.len() {
+        std.sys.Stdio.eprintln("E_SCHEMA: table=${job.target.table} ${problems[index]}")
+    }
+    fail ConnectorFailure {}
+}
+
+fn query_text(mut conn: pg.Conn, query: str) -> Result<str, pg.Error> needs { std.sys.Net, std.sys.Poll } {
+    try {
+        .Ok(first_value(conn.simple_query(query)?)?)
+    } catch {
+        e => .Err(e)
+    }
+}
+
+fn first_value(results: Vec<pg.QueryResult>) -> str fails { pg.Error } {
+    if results.len() > 0 && results[0].rows.len() > 0 && results[0].rows[0].len() > 0 {
+        if results[0].rows[0][0] is .Some(value) {
+            return std.text.from_utf8_lossy(value.view_of())
+        }
+    }
+    fail pg.Error.Protocol("the server returned no value")
+}
+
+fn schema_query(table: str) -> str {
+    let numbers = "'int2', 'int4', 'int8', 'float4', 'float8', 'numeric'"
+    let kind = "CASE WHEN b.typname IN ($numbers) THEN 'number' WHEN b.typname = 'bool' THEN 'boolean'"
+    let others = "WHEN b.typname IN ('json', 'jsonb') THEN 'json' WHEN b.typcategory IN ('A', 'C') THEN 'structured' ELSE 'text' END"
+    let required = "(a.attnotnull OR t.typnotnull) AND NOT a.atthasdef AND a.attidentity = ''"
+    let generated = "a.attgenerated <> '' OR a.attidentity = 'a'"
+    let index_match = "i.indrelid = a.attrelid AND i.indisunique AND i.indimmediate AND i.indpred IS NULL"
+    let unique = "EXISTS (SELECT 1 FROM pg_index AS i WHERE $index_match AND i.indnkeyatts = 1 AND i.indkey[0] = a.attnum)"
+    let names = "'name', a.attname, 'declared', format_type(a.atttypid, a.atttypmod), 'json_kind', $kind $others"
+    let flags = "'required', $required, 'generated', $generated, 'unique', $unique"
+    let joins = "pg_attribute AS a JOIN pg_type AS t ON t.oid = a.atttypid JOIN pg_type AS b ON b.oid = CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.oid END"
+    let filter = "a.attrelid = found.id AND a.attnum > 0 AND NOT a.attisdropped"
+    let listed = "SELECT json_agg(json_build_object($names, $flags) ORDER BY a.attnum) FROM $joins WHERE $filter"
+    let triggers = "EXISTS (SELECT 1 FROM pg_trigger AS g WHERE g.tgrelid = found.id AND NOT g.tgisinternal)"
+    let fields = "'table', '$table', 'exists', found.id IS NOT NULL, 'has_triggers', $triggers"
+    let source = "(SELECT to_regclass('public.\"$table\"') AS id) AS found"
+    "SELECT json_build_object($fields, 'columns', coalesce(($listed), '[]'::json)) FROM $source"
+}
+
+fn schema_problems(schema: TableSchema, columns: Vec<Column>, rules: Vec<Rule>) -> Vec<str> {
+    let problems: Vec<str> = []
+    if !schema.exists {
+        problems.push("the table does not exist in schema public")
+        return problems
+    }
+    let positions: Map<str, u64> = std.Map.new()
+    for index in 0..schema.columns.len() { positions.put(schema.columns[index].name.clone(), index) }
+    let listed: Map<str, bool> = std.Map.new()
+    for index in 0..columns.len() {
+        let name = columns[index].alias.clone()
+        listed.put(name.clone(), true)
+        if positions.get_cloned_str(name) is .Some(at) {
+            check_column(schema.columns[at], rules[index].kind, mut problems)
+        } else {
+            problems.push("column=$name is not in the table")
+        }
+    }
+    check_omitted(schema, listed, mut problems)
+    problems
+}
+
+fn check_column(column: ColumnInfo, kind: str, mut problems: Vec<str>) {
+    let name = column.name.clone()
+    if column.generated { problems.push("column=$name is generated and cannot be written") }
+    if name == KEY_COLUMN && !column.unique {
+        problems.push("column=$name needs a primary key or a unique constraint of its own")
+    }
+    if column.json_kind != "json" && column.json_kind != json_kind_of(kind) {
+        problems.push("column=$name has type ${column.declared}, which cannot take the plan type $kind")
+    }
+}
+
+fn json_kind_of(kind: str) -> str {
+    if kind == "string" { return "text" }
+    if kind == "boolean" { return "boolean" }
+    "number"
+}
+
+fn check_omitted(schema: TableSchema, listed: Map<str, bool>, mut problems: Vec<str>) {
+    if schema.has_triggers { return }
+    for index in 0..schema.columns.len() {
+        if !schema.columns[index].required { continue }
+        if listed.contains_str(schema.columns[index].name) { continue }
+        problems.push("column=${schema.columns[index].name} is required, has no default and is not in the plan")
+    }
+}
+
+test "a column takes only the plan types whose JSON form it keeps" {
+    let price = ColumnInfo {
+        name: "price", declared: "numeric(10,2)", json_kind: "number", required: false,
+        generated: false, unique: false
+    }
+    let problems: Vec<str> = []
+    check_column(price, "decimal", mut problems)
+    assert problems.len() == 0
+    check_column(price, "string", mut problems)
+    assert problems.len() == 1
+}

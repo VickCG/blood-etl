@@ -13,12 +13,11 @@ import tempfile
 BINARY = Path(sys.argv[1]).resolve()
 ATTEMPTS = 3
 STALE_NAME = ".pending-export-999999"
-FAILING_PSQL = "#!/bin/sh\necho partial\nexit 1\n"
 
 
 def run(root, arguments, code):
-    env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", PGHOST="unused",
-               PGPORT="5432", PGDATABASE="unused", PGUSER="unused")
+    env = dict(os.environ, PGHOST="127.0.0.1",
+               PGPORT="1", PGDATABASE="unused", PGUSER="unused")
     result = subprocess.run([BINARY, *arguments], cwd=root, env=env, capture_output=True, timeout=60)
     assert result.returncode == code, (arguments, result.returncode, result.stderr)
 
@@ -54,10 +53,7 @@ def check_sqlite_failure(root):
     check_repeated_failures(root, ["sqlite-export", "data.db", "out"])
 
 
-def check_client_failure(root):
-    client = root / "psql"
-    client.write_text(FAILING_PSQL)
-    client.chmod(0o755)
+def check_unreachable_server(root):
     (root / "out").mkdir()
     check_repeated_failures(root, ["pg-export", "source", "out"])
 
@@ -85,7 +81,7 @@ def check_refused_directory(root):
 
 def main():
     failures = 0
-    checks = (check_sqlite_failure, check_client_failure, check_stale_files, check_refused_directory)
+    checks = (check_sqlite_failure, check_unreachable_server, check_stale_files, check_refused_directory)
     for check in checks:
         with tempfile.TemporaryDirectory() as directory:
             try:

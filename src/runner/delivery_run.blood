@@ -1,0 +1,192 @@
+namespace etl
+
+const LOCK_ATTEMPTS: u64 = 50
+const LOCK_RETRY_NS: i64 = 10_000_000
+
+pub struct DeliveryRequest {
+    pub job: DeliveryJob
+    pub mapping: Mapping
+    pub shows_progress: bool
+}
+
+fn attempt_path(job: DeliveryJob, file: FileRef) -> str {
+    "${job.directory}/${file.path}"
+}
+
+fn verify_file(job: DeliveryJob, file: FileRef, code: str)
+    -> u64 needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let (digest, bytes) = sha256_file(attempt_path(job, file), MAX_SNAPSHOT_BYTES)?
+    if digest != file.sha256 { fail DeliveryRefused { code: code.clone() } }
+    bytes
+}
+
+fn verify_baseline(job: DeliveryJob) needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let .Some(baseline) = job.baseline else { return }
+    if !std.sys.Fs.exists(attempt_path(job, baseline.file))? {
+        fail DeliveryRefused { code: "E_BASELINE" }
+    }
+    let _ = verify_file(job, baseline.file, "E_BASELINE")?
+}
+
+fn verify_inputs(job: DeliveryJob)
+    -> u64 needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let _ = verify_file(job, job.plan, "E_PLAN_DIGEST")?
+    let input_bytes = verify_file(job, job.input, "E_INPUT_CHANGED")?
+    verify_baseline(job)?
+    if job.decisions is .Some(decisions) {
+        let _ = verify_file(job, decisions.file, "E_INPUT_CHANGED")?
+    }
+    input_bytes
+}
+
+fn prepare_directories(directory: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    ensure_durable_directory(directory, "producer-state")?
+    ensure_durable_directory(directory, "delivery")?
+}
+
+fn resume_checkpoint(job: DeliveryJob, input_bytes: u64)
+    -> Checkpoint needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, DeliveryRefused } {
+    if !std.sys.Fs.exists(checkpoint_path(job.directory))? {
+        let root = delivery_root(job.directory)
+        if std.sys.Fs.list(root)?.len() > 0 { fail DeliveryRefused { code: "E_STATE" } }
+        let fresh = new_checkpoint(job.fingerprint, input_bytes)
+        save_checkpoint(job.directory, fresh)?
+        return fresh.clone()
+    }
+    let saved = read_checkpoint(job.directory)?
+    if saved.fingerprint != job.fingerprint { fail DeliveryRefused { code: "E_IDENTITY" } }
+    if saved.input_bytes != input_bytes || saved.offset > input_bytes {
+        fail DeliveryRefused { code: "E_STATE" }
+    }
+    saved
+}
+
+fn complete_ingest(request: DeliveryRequest, checkpoint: Checkpoint)
+    -> Checkpoint needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    let job = request.job
+    if checkpoint.phase == PHASE_ANALYZE {
+        verify_listed_parts(delivery_root(job.directory), checkpoint.parts)?
+        return checkpoint.clone()
+    }
+    let input = std.sys.Fs.open(attempt_path(job, job.input), .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move input)
+
+    let ingest = new_ingest(job, request.mapping, checkpoint)
+    ingest.shows_progress = request.shows_progress
+    ingest_source(input, mut ingest)?
+    let _ = verify_file(job, job.input, "E_INPUT_CHANGED")?
+    ingest.checkpoint.clone()
+}
+
+fn reset_sort_directory(directory: str)
+    -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let state = producer_state_root(directory)
+    let sort = "$state/sort"
+    if std.sys.Fs.exists(sort)? { std.sys.Fs.remove_tree(sort)? }
+    ensure_directory(sort)?
+    sort
+}
+
+fn new_analysis(request: DeliveryRequest, ingest_entries: Vec<PartEntry>) -> Analysis {
+    let job = request.job
+    let root = delivery_root(job.directory)
+    Analysis {
+        run_id: job.identity.run_id.clone(), baseline_id: baseline_id_of(job),
+        rules_version: request.mapping.rules_version.clone(),
+        coverage_is_complete: job.coverage == "complete",
+        is_comparison: job.mode == "comparison",
+        duplicates: new_stream_writer(root, "duplicates", 0),
+        changes: new_stream_writer(root, "changes", 0),
+        review: new_stream_writer(root, "review", 0),
+        entries: ingest_entries.clone(), tally: empty_tally()
+    }
+}
+
+fn clear_analysis_parts(root: str) needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let nothing: Vec<PartEntry> = []
+    remove_unlisted_parts(root, "duplicates", nothing)?
+    remove_unlisted_parts(root, "changes", nothing)?
+    remove_unlisted_parts(root, "review", nothing)?
+}
+
+fn sort_snapshots(request: DeliveryRequest, entries: Vec<PartEntry>, sort: str)
+    -> (str, str) needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    let job = request.job
+    let current = new_sorter("$sort/current")
+    sort_candidates(delivery_root(job.directory), entries, mut current)?
+    let previous = new_sorter("$sort/previous")
+    if job.baseline is .Some(baseline) {
+        let builder = new_record_builder(request.mapping.folds_accents)
+        sort_baseline(attempt_path(job, baseline.file), builder, mut previous)?
+    }
+    let current_path = finish_sort(mut current)?
+    let previous_path = finish_sort(mut previous)?
+    (current_path, previous_path)
+}
+
+fn analyze_snapshot(request: DeliveryRequest, checkpoint: Checkpoint)
+    -> Analysis needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    let sort = reset_sort_directory(request.job.directory)?
+    clear_analysis_parts(delivery_root(request.job.directory))?
+    let (current, previous) = sort_snapshots(request, checkpoint.parts, sort)?
+
+    let join = JoinState {
+        current: SortedSide { cursor: new_cursor(0), head: .None },
+        previous: SortedSide { cursor: new_cursor(0), head: .None },
+        analysis: new_analysis(request, checkpoint.parts)
+    }
+    join_files(current, previous, mut join)?
+    std.sys.Fs.remove_tree(sort)?
+    join.analysis.clone()
+}
+
+fn produce_delivery(request: DeliveryRequest, input_bytes: u64)
+    needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    let job = request.job
+    prepare_directories(job.directory)?
+    let checkpoint = resume_checkpoint(job, input_bytes)?
+    remove_stale_metadata(delivery_root(job.directory))?
+    let ingested = complete_ingest(request, checkpoint)?
+    let analysis = analyze_snapshot(request, ingested)?
+
+    let facts = ReportFacts {
+        job: job.clone(), counts: ingested.counts, tally: analysis.tally.clone(),
+        entries: analysis.entries.clone()
+    }
+    publish_delivery(facts, request.mapping.rules_version)?
+}
+
+fn wait_for_lock(lock: std.os.Fd) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    for attempt in 0..LOCK_ATTEMPTS {
+        let locked: Option<()> = try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)
+        if locked is .Some(_) { return true }
+        std.sys.Clock.sleep(std.time.Duration { ns: LOCK_RETRY_NS })
+    }
+    false
+}
+
+fn lock_attempt(directory: str)
+    -> std.os.Fd needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, DeliveryRefused } {
+    let lock = std.sys.Fs.open(directory, .Read)?
+    if !wait_for_lock(lock) {
+        std.sys.Fs.close_quiet(move lock)
+        fail DeliveryRefused { code: "E_LOCKED" }
+    }
+    lock
+}
+
+fn run_delivery(request: DeliveryRequest)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    let lock = lock_attempt(request.job.directory)?
+    defer std.sys.Fs.close_quiet(move lock)
+
+    let input_bytes = verify_inputs(request.job)?
+    if std.sys.Fs.exists(manifest_path(request.job.directory))? { return }
+    produce_delivery(request, input_bytes)?
+}

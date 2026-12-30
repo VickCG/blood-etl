@@ -1,0 +1,67 @@
+namespace etl
+
+@derive(std.Json)
+pub struct DeliveryCheck {
+    pub valid: bool
+    pub mode: str
+    pub input_bytes: u64
+    pub features: Vec<str>
+}
+
+fn open_checked_source(request: DeliveryRequest, input: std.os.Fd)
+    -> Ingest needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    let checkpoint = new_checkpoint(request.job.fingerprint, 0)
+    let ingest = new_ingest(request.job, request.mapping, checkpoint)
+    ingest.reader = open_source(input, request.mapping, 0)?
+    ingest
+}
+
+fn check_delivery(request: DeliveryRequest)
+    -> DeliveryCheck needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    let input_bytes = verify_inputs(request.job)?
+    let input = std.sys.Fs.open(attempt_path(request.job, request.job.input), .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move input)
+    let _ = open_checked_source(request, input)?
+
+    DeliveryCheck {
+        valid: true, mode: request.job.mode.clone(), input_bytes: input_bytes,
+        features: ["run", "resume", "status", "preview"]
+    }
+}
+
+fn join_preview_lines(buffer: std.bytes.Bytes) -> str {
+    let text = std.text.from_utf8_lossy(buffer.view_of())
+    let lines = std.text.split(text, "\n")
+    let joined = ""
+    for index in 0..lines.len() {
+        if lines[index] == "" { continue }
+        if joined != "" { std.text.push(mut joined, ",") }
+        std.text.push(mut joined, lines[index])
+    }
+    joined
+}
+
+fn sample_rows(input: std.os.Fd, mut ingest: Ingest, limit: u64)
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    while ingest.checkpoint.counts.input < limit {
+        let .Some(row) = next_source_row(input, mut ingest.reader)? else { return }
+        take_row(mut ingest, row)?
+    }
+}
+
+fn preview_delivery(request: DeliveryRequest, limit: u64)
+    -> str needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    let _ = verify_inputs(request.job)?
+    let input = std.sys.Fs.open(attempt_path(request.job, request.job.input), .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move input)
+    let ingest = open_checked_source(request, input)?
+    sample_rows(input, mut ingest, limit)?
+
+    let candidates = join_preview_lines(ingest.candidates.buffer)
+    let rejected = join_preview_lines(ingest.rejected.buffer)
+    let rows = ingest.checkpoint.counts.input
+    "{\"rows\":$rows,\"candidates\":[$candidates],\"rejected\":[$rejected]}"
+}

@@ -1,0 +1,115 @@
+namespace etl
+
+pub struct EntityView {
+    pub row: u64
+    pub reference: str
+    pub candidate: str
+    pub id: str
+    pub country: str
+    pub name: str
+    pub address: str
+    pub latitude: str
+    pub longitude: str
+    pub name_key: str
+    pub address_key: str
+}
+
+pub struct Group {
+    pub first: EntityView
+    pub members: u64
+    pub conflict: Option<EntityView>
+}
+
+pub struct Change {
+    pub classification: str
+    pub needs_review: bool
+    pub actionable: bool
+    pub formatting_only: bool
+    pub fields: Vec<str>
+    pub reasons: Vec<str>
+}
+
+fn plain_change(classification: str, actionable: bool) -> Change {
+    Change {
+        classification: classification.clone(), needs_review: false, actionable: actionable,
+        formatting_only: false, fields: [], reasons: []
+    }
+}
+
+fn review_change(classification: str, reason: str) -> Change {
+    let change = plain_change(classification, false)
+    change.needs_review = true
+    change.reasons.push(reason.clone())
+    change
+}
+
+fn push_difference(mut fields: Vec<str>, name: str, is_different: bool) {
+    if is_different { fields.push(name.clone()) }
+}
+
+fn differing_fields(before: EntityView, after: EntityView) -> Vec<str> {
+    let fields: Vec<str> = []
+    push_difference(mut fields, "countryCode", before.country != after.country)
+    push_difference(mut fields, "name", before.name != after.name)
+    push_difference(mut fields, "address", before.address != after.address)
+    push_difference(mut fields, "latitude", before.latitude != after.latitude)
+    push_difference(mut fields, "longitude", before.longitude != after.longitude)
+    fields
+}
+
+fn is_formatting_only(before: EntityView, after: EntityView) -> bool {
+    let is_same_text = before.name_key == after.name_key && before.address_key == after.address_key
+    let is_same_point = before.latitude == after.latitude && before.longitude == after.longitude
+    is_same_text && is_same_point && before.country == after.country
+}
+
+fn is_reused_key(before: EntityView, after: EntityView) -> bool {
+    before.name_key != after.name_key && before.address_key != after.address_key
+}
+
+fn compare_views(before: EntityView, after: EntityView) -> Change {
+    if before.candidate == after.candidate { return plain_change("UNCHANGED", false) }
+    let change = if is_reused_key(before, after) {
+        review_change("CHANGED", "REUSED_KEY_SUSPECT")
+    } else {
+        plain_change("CHANGED", true)
+    }
+    change.formatting_only = is_formatting_only(before, after)
+    change.fields = differing_fields(before, after)
+    change
+}
+
+fn missing_change(coverage_is_complete: bool) -> Change {
+    let change = plain_change("MISSING", coverage_is_complete)
+    if !coverage_is_complete { change.reasons.push("INCOMPLETE_FEED") }
+    change
+}
+
+fn compare_entity(current: Option<Group>, previous: Option<EntityView>, coverage_is_complete: bool)
+    -> Change {
+    let .Some(group) = current else { return missing_change(coverage_is_complete) }
+    if group.conflict is .Some(_) { return review_change("CONFLICT", "SAME_KEY_CONFLICT") }
+    let .Some(before) = previous else { return plain_change("ADDED", true) }
+    compare_views(before, group.first)
+}
+
+priv fn sample_view(name: str, key: str, address: str) -> EntityView {
+    EntityView {
+        row: 1, reference: "r", candidate: "$name|$address", id: "1", country: "VN",
+        name: name.clone(), address: address.clone(), latitude: "", longitude: "",
+        name_key: key.clone(), address_key: address.clone()
+    }
+}
+
+test "formatting changes, reused keys and incomplete feeds are told apart" {
+    let group = Group { first: sample_view("TEA", "tea", "a"), members: 1, conflict: .None }
+    let formatted = compare_entity(.Some(group), .Some(sample_view("Tea", "tea", "a")), true)
+    assert formatted.classification == "CHANGED" && formatted.formatting_only && formatted.actionable
+
+    let other = Group { first: sample_view("Coffee", "coffee", "b"), members: 1, conflict: .None }
+    let reused = compare_entity(.Some(other), .Some(sample_view("Tea", "tea", "a")), true)
+    assert reused.needs_review && !reused.actionable
+
+    let held = compare_entity(.None, .Some(sample_view("Tea", "tea", "a")), false)
+    assert held.classification == "MISSING" && !held.actionable && !held.needs_review
+}

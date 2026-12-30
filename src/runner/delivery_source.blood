@@ -1,0 +1,131 @@
+namespace etl
+
+const MAX_HEADER_FIELDS: u64 = 512
+const ABSENT_POSITION: u64 = 18_446_744_073_709_551_615
+
+pub struct SourceReader {
+    pub cursor: Cursor
+    pub mapping: Mapping
+    pub positions: Vec<u64>
+    pub width: u64
+}
+
+pub enum SourceRow {
+    Values(Vec<RawValue>)
+    Broken(str)
+}
+
+fn schema_refused() -> DeliveryRefused { DeliveryRefused { code: "E_SCHEMA" } }
+
+fn strip_byte_order_mark(line: str) -> str {
+    if !std.text.starts_with(line, "\u{feff}") { return line.clone() }
+    line[3..std.text.len(line)]
+}
+
+fn header_positions(header: str, mapping: Mapping)
+    -> (Vec<u64>, u64) fails { DeliveryRefused } {
+    let .Some(names) = header_names(header, MAX_HEADER_FIELDS) else { fail schema_refused() }
+    let found: Option<Map<str, u64>> = try index_header(names)
+    let .Some(located) = found else { fail schema_refused() }
+
+    let positions: Vec<u64> = []
+    let used: u64 = 0
+    for index in 0..mapping.columns.len() {
+        let source = mapping.columns[index].clone()
+        if source == "" {
+            positions.push(ABSENT_POSITION)
+            continue
+        }
+        if located.get_cloned_str(source) is .Some(position) {
+            positions.push(position)
+            used += 1
+        } else { fail schema_refused() }
+    }
+    if !mapping.ignores_extra_columns && used != names.len() { fail schema_refused() }
+    (positions, names.len())
+}
+
+fn open_source(input: std.os.Fd, mapping: Mapping, offset: u64)
+    -> SourceReader needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    let reader = SourceReader { cursor: new_cursor(0), mapping: mapping.clone(), positions: [], width: 0 }
+    if reader.mapping.format == "csv" { read_header(input, mut reader)? }
+    if offset > 0 { reader.cursor = new_cursor(offset) }
+    reader
+}
+
+fn read_header(input: std.os.Fd, mut reader: SourceReader)
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
+    let .Some(header) = next_record(input, mut reader.cursor, "csv")? else { fail schema_refused() }
+    let (positions, width) = header_positions(strip_byte_order_mark(header), reader.mapping)?
+    reader.positions = positions
+    reader.width = width
+}
+
+fn next_source_row(input: std.os.Fd, mut reader: SourceReader)
+    -> Option<SourceRow> needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, Conflict } {
+    let format = reader.mapping.format.clone()
+    let .Some(line) = next_record(input, mut reader.cursor, format)? else { return .None }
+    if format == "csv" { return .Some(csv_row(line, reader)) }
+    .Some(json_row(line, reader.mapping))
+}
+
+fn csv_value(fields: Vec<str>, position: u64, index: u64) -> RawValue {
+    if position == ABSENT_POSITION { return .Absent }
+    let value = fields[position].clone()
+    if index >= REQUIRED_STORE_FIELDS && trim_script_spaces(value) == "" { return .Absent }
+    .Text(value)
+}
+
+fn csv_row(line: str, reader: SourceReader) -> SourceRow {
+    let .Some(fields) = csv_fields(line, reader.width) else { return .Broken("E_CSV") }
+    let values: Vec<RawValue> = []
+    for index in 0..reader.positions.len() {
+        values.push(csv_value(fields, reader.positions[index], index))
+    }
+    .Values(values)
+}
+
+fn json_value(node: std.json.DocNode) -> RawValue {
+    if node.is_null() { return .Null }
+    if node.as_str() is .Some(text) { return .Text(text.clone()) }
+    if node.is_number() { return .Numeric(std.text.from_utf8_lossy(node.raw_bytes())) }
+    .Unsupported
+}
+
+fn json_row(line: str, mapping: Mapping) -> SourceRow {
+    let parsed: Option<std.json.Doc> = try std.json.Doc.parse(line)
+    let .Some(document) = parsed else { return .Broken("E_JSON") }
+    let root = document.root()
+    if !root.is_object() { return .Broken("E_OBJECT") }
+    if find_member_error(root, mapping) is .Some(code) { return .Broken(code) }
+
+    let values: Vec<RawValue> = []
+    for index in 0..mapping.columns.len() {
+        values.push(json_column(root, mapping.columns[index]))
+    }
+    .Values(values)
+}
+
+fn json_column(root: std.json.DocNode, source: str) -> RawValue {
+    if source == "" { return .Absent }
+    let .Some(node) = root.get(source) else { return .Absent }
+    json_value(node)
+}
+
+fn find_member_error(root: std.json.DocNode, mapping: Mapping) -> Option<str> {
+    let mapped = index_keys(mapping.columns)
+    let seen: Map<str, bool> = std.Map.new()
+    let fields = root.fields()
+
+    while fields.next(root) is .Some(field) {
+        let name = field.key_str()
+        if seen.contains_str(name) { return .Some("E_DUPLICATE_KEY") }
+        seen.put(name.clone(), true)
+        if !mapping.ignores_extra_columns && !mapped.contains_str(name) {
+            return .Some("E_EXTRA_FIELD")
+        }
+    }
+    .None
+}

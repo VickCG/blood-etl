@@ -1,0 +1,2 @@
+{"caseId":"example-blocked:1","entityKey":"001","reasons":["SAME_KEY_CONFLICT"],"members":2,"refs":["period-1-001","period-2-1","period-2-2"]}
+{"caseId":"example-blocked:2","entityKey":"002","reasons":["REUSED_KEY_SUSPECT"],"members":1,"refs":["period-1-002","period-2-3"]}

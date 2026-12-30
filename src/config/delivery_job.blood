@@ -1,0 +1,158 @@
+namespace etl
+
+const MAX_DELIVERY_ID_BYTES: u64 = 128
+const SHA256_HEX_BYTES: u64 = 64
+const COLON_ID_BYTE: u8 = 58
+const MAX_PERCENT: u64 = 100
+
+fn is_delivery_id(value: str) -> bool {
+    let length = std.text.len(value)
+    if length == 0 || length > MAX_DELIVERY_ID_BYTES { return false }
+    for index in 0..length {
+        let byte = std.text.byte(value, index)
+        if std.text.is_ascii_alnum(byte) { continue }
+        if index == 0 { return false }
+        if byte == UNDERSCORE_BYTE || byte == DOT_BYTE { continue }
+        if byte != DASH_BYTE && byte != COLON_ID_BYTE { return false }
+    }
+    true
+}
+
+fn is_sha256_hex(value: str) -> bool {
+    if std.text.len(value) != SHA256_HEX_BYTES { return false }
+    for index in 0..SHA256_HEX_BYTES {
+        let byte = std.text.byte(value, index)
+        if std.text.is_ascii_digit(byte) { continue }
+        if byte < std.text.byte("a", 0) || byte > std.text.byte("f", 0) { return false }
+    }
+    true
+}
+
+fn is_input_path(path: str) -> bool {
+    std.text.starts_with(path, "input/") && is_safe_path(path) && !std.text.contains(path, "..")
+}
+
+fn require_identifier(node: std.json.DocNode, key: str) -> str fails { InvalidPlan } {
+    let value = require_text(node, key)?
+    if !is_delivery_id(value) { fail InvalidPlan {} }
+    value
+}
+
+fn parse_file_ref(node: std.json.DocNode) -> FileRef fails { InvalidPlan } {
+    let path = require_text(node, "path")?
+    let digest = require_text(node, "sha256")?
+    if !is_input_path(path) || !is_sha256_hex(digest) { fail InvalidPlan {} }
+    FileRef { path: path, sha256: digest }
+}
+
+fn require_file(root: std.json.DocNode, key: str) -> FileRef fails { InvalidPlan } {
+    let node = require_member(root, key)?
+    check_keys(node, ["path", "sha256"])?
+    parse_file_ref(node)?
+}
+
+fn parse_baseline(root: std.json.DocNode) -> Option<Baseline> fails { InvalidPlan } {
+    let node = require_member(root, "baseline")?
+    if node.is_null() { return .None }
+    check_keys(node, ["id", "path", "sha256"])?
+    .Some(Baseline { id: require_identifier(node, "id")?, file: parse_file_ref(node)? })
+}
+
+fn parse_decisions(root: std.json.DocNode) -> Option<Decisions> fails { InvalidPlan } {
+    let node = require_member(root, "decisions")?
+    if node.is_null() { return .None }
+    check_keys(node, ["version", "path", "sha256"])?
+    .Some(Decisions { version: require_identifier(node, "version")?, file: parse_file_ref(node)? })
+}
+
+fn require_percent(node: std.json.DocNode, key: str) -> u64 fails { InvalidPlan } {
+    let .Some(value) = require_member(node, key)?.as_u64() else { fail InvalidPlan {} }
+    if value > MAX_PERCENT { fail InvalidPlan {} }
+    value
+}
+
+fn parse_thresholds(root: std.json.DocNode) -> Thresholds fails { InvalidPlan } {
+    let node = require_member(root, "thresholds")?
+    check_keys(node, ["max_decline_percent", "max_reject_percent", "min_gps_percent"])?
+    let minimum = require_member(node, "min_gps_percent")?
+    let min_gps_percent: Option<u64> = if minimum.is_null() {
+        .None
+    } else {
+        .Some(require_percent(node, "min_gps_percent")?)
+    }
+    Thresholds {
+        max_decline_percent: require_percent(node, "max_decline_percent")?,
+        max_reject_percent: require_percent(node, "max_reject_percent")?,
+        min_gps_percent: min_gps_percent
+    }
+}
+
+fn parse_identity(root: std.json.DocNode) -> DeliveryIdentity fails { InvalidPlan } {
+    let .Some(sequence) = require_member(root, "sequence")?.as_u64() else { fail InvalidPlan {} }
+    if sequence == 0 { fail InvalidPlan {} }
+    DeliveryIdentity {
+        run_id: require_identifier(root, "run_id")?,
+        attempt_id: require_identifier(root, "attempt_id")?,
+        sequence: sequence,
+        workspace_id: require_identifier(root, "workspace_id")?,
+        source_id: require_identifier(root, "source_id")?,
+        snapshot_id: require_identifier(root, "snapshot_id")?
+    }
+}
+
+fn check_job_members(root: std.json.DocNode) fails { InvalidPlan } {
+    check_keys(root, [
+        "version", "mode", "run_id", "attempt_id", "sequence", "workspace_id", "source_id",
+        "snapshot_id", "directory", "plan", "input", "evidence_prefix", "coverage",
+        "allow_empty", "baseline", "decisions", "thresholds"
+    ])?
+    if require_member(root, "version")?.as_u64() != .Some(DELIVERY_JOB_VERSION) {
+        fail InvalidPlan {}
+    }
+}
+
+fn require_choice(root: std.json.DocNode, key: str, choices: Vec<str>)
+    -> str fails { InvalidPlan } {
+    let value = require_text(root, key)?
+    if !choices.contains(value) { fail InvalidPlan {} }
+    value
+}
+
+fn build_delivery_job(raw: str, fingerprint: str)
+    -> DeliveryJob fails { std.json.Bad, InvalidPlan } {
+    let document = std.json.Doc.parse(raw)?
+    let root = document.root()
+    check_job_members(root)?
+    let directory = require_text(root, "directory")?
+    let mode = require_choice(root, "mode", ["ingestion", "comparison"])?
+    let baseline = parse_baseline(root)?
+    if !is_safe_path(directory) { fail InvalidPlan {} }
+    if mode == "ingestion" && baseline is .Some(_) { fail InvalidPlan {} }
+
+    DeliveryJob {
+        mode: mode, identity: parse_identity(root)?, directory: directory,
+        plan: require_file(root, "plan")?, input: require_file(root, "input")?,
+        evidence_prefix: require_identifier(root, "evidence_prefix")?,
+        coverage: require_choice(root, "coverage", ["complete", "incomplete"])?,
+        allow_empty: read_flag(root, "allow_empty")?,
+        baseline: baseline, decisions: parse_decisions(root)?,
+        thresholds: parse_thresholds(root)?, fingerprint: fingerprint.clone()
+    }
+}
+
+fn parse_delivery_job(raw: str, fingerprint: str) -> DeliveryJob fails { InvalidPlan } {
+    try {
+        build_delivery_job(raw, fingerprint)?
+    } catch {
+        _ => { fail InvalidPlan {} }
+    }
+}
+
+test "identifiers and input paths cannot leave the attempt" {
+    assert is_delivery_id("fixture-run:02")
+    assert !is_delivery_id("../run")
+    assert !is_delivery_id(".hidden")
+    assert is_input_path("input/stores.csv")
+    assert !is_input_path("input/../secret")
+    assert !is_input_path("/etc/passwd")
+}

@@ -3,7 +3,6 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -111,76 +110,6 @@ def check_sqlite(fixture):
         assert connection.execute("SELECT count(*) FROM etl_rows").fetchone() == (3,)
 
 
-def check_retries(fixture):
-    client = fixture.root / "psql"
-    client.write_text("#!/bin/sh\necho retry >> attempts\nexit 2\n")
-    client.chmod(0o700)
-    previous = fixture.env["PATH"]
-    fixture.env["PATH"] = f"{fixture.root}:{previous}"
-    (fixture.root / "retry").mkdir()
-    try:
-        fixture.run("pg-export", "source", "retry", code=1)
-        assert (fixture.root / "attempts").read_text().count("retry") == 4
-        assert json.loads((fixture.root / "retry/watermark.json").read_text())["parts"] == 0
-    finally:
-        fixture.env["PATH"] = previous
-
-
-def wait_for_client(marker):
-    deadline = time.monotonic() + 10
-    while not marker.exists():
-        if time.monotonic() > deadline:
-            raise TimeoutError("export never started")
-        time.sleep(0.01)
-
-
-def check_interruption(fixture):
-    directory = fixture.root / "interrupt"
-    directory.mkdir()
-    fixture.run("pg-export", "source", "interrupt")
-    original = (directory / "watermark.json").read_bytes()
-    fixture.sql("INSERT INTO source VALUES (7, 'later')")
-    client = fixture.root / "psql"
-    client.write_text("#!/bin/sh\necho partial\ntouch started\nexec sleep 2\n")
-    previous = fixture.env["PATH"]
-    fixture.env["PATH"] = f"{fixture.root}:{previous}"
-    try:
-        command = [BINARY, "pg-export", "source", "interrupt"]
-        with subprocess.Popen(command, env=fixture.env, cwd=fixture.root) as child:
-            try:
-                wait_for_client(fixture.root / "started")
-            finally:
-                child.kill()
-                child.wait()
-        assert child.returncode == -9
-        assert (directory / "watermark.json").read_bytes() == original
-    finally:
-        fixture.env["PATH"] = previous
-    assert fixture.run("pg-export", "source", "interrupt")["last_id"] == 7
-    assert fixture.rows("interrupt/part-1.jsonl") == [dict(id=7, name="later")]
-
-
-def check_lost_output(fixture):
-    fixture.sql("CREATE TABLE lossy(id bigint PRIMARY KEY, name text);"
-                "INSERT INTO lossy SELECT id, repeat('é', 100) FROM generate_series(1,5) AS id")
-    previous = fixture.env["PATH"]
-    real = shutil.which("psql", path=previous)
-    client = fixture.root / "psql"
-    for name, damage in (("lost-row", "2d"), ("lost-bytes", "2s/é//")):
-        directory = fixture.root / name
-        directory.mkdir()
-        client.write_text(f'#!/bin/sh\n"{real}" "$@" > raw || exit\nsed \'{damage}\' raw\n')
-        client.chmod(0o700)
-        fixture.env["PATH"] = f"{fixture.root}:{previous}"
-        try:
-            fixture.run("pg-export", "lossy", name, code=1)
-        finally:
-            fixture.env["PATH"] = previous
-        assert [path.name for path in directory.iterdir()] == ["watermark.json"]
-        assert fixture.run("pg-export", "lossy", name)["rows"] == 5
-        assert sorted(path.name for path in directory.iterdir()) == ["part-0.jsonl", "watermark.json"]
-
-
 def benchmark(fixture):
     fixture.sql("CREATE TABLE bench AS SELECT id, repeat('x', 80) AS label "
                 "FROM generate_series(1,100000) AS id;"
@@ -245,9 +174,6 @@ def main():
     with private_cluster() as database:
         check_postgres(database)
         check_sqlite(database)
-        check_retries(database)
-        check_interruption(database)
-        check_lost_output(database)
         database.sql("CREATE TABLE target_edge(id bigint PRIMARY KEY, payload jsonb NOT NULL)")
         check_empty_and_large_keys(database)
         check_pipeline(database)

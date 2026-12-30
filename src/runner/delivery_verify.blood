@@ -1,0 +1,80 @@
+namespace etl
+
+@derive(std.Json)
+pub struct DeliveryResult {
+    pub run_id: str
+    pub attempt_id: str
+    pub state: str
+    pub quality_status: str
+    pub counts: IngestCounts
+    pub manifest: str
+    pub manifest_sha256: str
+}
+
+fn state_refused() -> DeliveryRefused { DeliveryRefused { code: "E_STATE" } }
+
+fn read_manifest(directory: str)
+    -> (Manifest, str) needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, DeliveryRefused } {
+    let text = read_bounded_text(manifest_path(directory), MAX_METADATA_BYTES)?
+    let manifest = std.json.decode<Manifest>(text)?
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(text)
+    (manifest, hex_digest(bytes.view_of()))
+}
+
+fn verify_file_digest(root: str, file: FileDigest)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let (digest, bytes) = sha256_file("$root/${file.path}", MAX_SNAPSHOT_BYTES)?
+    if digest != file.sha256 || bytes != file.bytes { fail state_refused() }
+}
+
+fn verify_indexed_parts(root: str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    let index = std.sys.Fs.open("$root/parts.jsonl", .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move index)
+    let cursor = new_cursor(0)
+
+    while next_record(index, mut cursor, "jsonl")? is .Some(line) {
+        let entry = std.json.decode<PartEntry>(line)?
+        verify_listed_parts(root, [entry])?
+    }
+}
+
+fn quality_status_of(root: str)
+    -> str needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, DeliveryRefused } {
+    let text = read_bounded_text("$root/quality.json", MAX_METADATA_BYTES)?
+    let document = std.json.Doc.parse(text)?
+    let status = member_text(document.root(), "status")
+    if status != QUALITY_PASS && status != QUALITY_HOLD { fail state_refused() }
+    status
+}
+
+fn summary_counts(root: str)
+    -> IngestCounts needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, DeliveryRefused } {
+    let text = read_bounded_text("$root/summary.json", MAX_METADATA_BYTES)?
+    std.json.decode<SummaryReport>(text)?.counts
+}
+
+fn verify_delivery(job: DeliveryJob)
+    -> DeliveryResult needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    let root = delivery_root(job.directory)
+    let (manifest, digest) = read_manifest(job.directory)?
+    if manifest.job_sha256 != job.fingerprint { fail DeliveryRefused { code: "E_IDENTITY" } }
+
+    verify_file_digest(root, manifest.files.parts)?
+    verify_file_digest(root, manifest.files.quality)?
+    verify_file_digest(root, manifest.files.summary)?
+    verify_indexed_parts(root)?
+
+    DeliveryResult {
+        run_id: manifest.run_id.clone(), attempt_id: manifest.attempt_id.clone(),
+        state: "published", quality_status: quality_status_of(root)?,
+        counts: summary_counts(root)?, manifest: "delivery/manifest.json",
+        manifest_sha256: digest
+    }
+}

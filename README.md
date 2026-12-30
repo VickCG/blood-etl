@@ -8,7 +8,7 @@
 
 Describe the import in YAML and run it from your terminal, a scheduled job or a backend worker. Blood ETL reads CSV and JSONL in bounded batches, converts values, filters rows and records rejected rows separately. File pipelines and SQLite run from one Linux executable.
 
-[Install](#install) · [Try a pipeline](#first-pipeline) · [See the orders example](#from-orders-to-paid-sales) · [Benchmarks](#performance) · [Recovery](#checkpoints-and-recovery)
+[Architecture](#how-blood-etl-works) · [Install](#install) · [Try a pipeline](#first-pipeline) · [See the orders example](#from-orders-to-paid-sales) · [Benchmarks](#performance) · [Recovery](#checkpoints-and-recovery)
 
 | What we tested | Result |
 | --- | --- |
@@ -20,6 +20,31 @@ The CSV measurements use a development build. The recovery test used alpha.1. [A
 
 > [!NOTE]
 > Blood ETL is in alpha. Keep your source data and back up checkpoints before upgrading. Plan and checkpoint formats may change.
+
+## How Blood ETL works
+
+A YAML plan defines which fields to keep, how to convert them and where to send each record.
+
+```mermaid
+flowchart TB
+    sources["DATA SOURCES<br/>PDF · CSV · JSON · JSONL · Images · DOCX"]
+    sources -->|Prepared CSV or JSONL records| engine
+    engine["BLOOD ETL<br/>Extract · Validate · Transform · Load"]
+    engine --> files["FILES<br/>CSV · JSONL · Parquet"]
+    engine --> db["DATABASES<br/>PostgreSQL · SQLite"]
+    engine -.-> reliability["RELIABILITY<br/>Checkpoints · Recovery · Rejects"]
+
+    classDef input fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
+    classDef primary fill:#991b1b,stroke:#7f1d1d,color:#ffffff
+    classDef target fill:#ecfdf5,stroke:#047857,color:#064e3b
+    classDef support fill:#f8fafc,stroke:#64748b,color:#334155
+    class sources input
+    class engine primary
+    class files,db target
+    class reliability support
+```
+
+**Recovery follows the data.** Blood ETL saves the file position only after the output and rejects are durable. [Database loads](docs/unified-pipeline.md) stage JSONL parts and commit each part separately. [Parquet export](docs/connectors.md) runs as a separate command on JSONL.
 
 ## Install
 
@@ -108,11 +133,13 @@ Null, empty string, zero and a missing field stay distinct. See [typed pipelines
 
 ## Connectors
 
+For document imports, extract fields from PDFs, images or Word documents with an external tool and save the records as CSV or JSONL. For JSON arrays, write one object per line.
+
 | Target or source | Needs on PATH | Commands |
 | --- | --- | --- |
 | CSV and JSONL files | nothing | `run PLAN` |
 | SQLite | nothing, it is built in | `sqlite-load`, `sqlite-load-columns`, `sqlite-export` |
-| PostgreSQL | `psql` (tested with 16) | `pg-load`, `pg-load-columns`, `pg-export` |
+| PostgreSQL (tested with 16) | nothing in the development build. Alpha.2 needs `psql` | `pg-load`, `pg-load-columns`, `pg-export` |
 | Parquet | DuckDB CLI (tested with 1.4.3) | `parquet` |
 | Tables in Word `.docx` files, in the development build | nothing, it is built in | `docx-export` |
 
@@ -128,6 +155,9 @@ The table covers this branch. Commands marked **dev** are newer than alpha.2.
 | `preview PLAN` **dev** | Print a bounded sample of the output without writing anything |
 | `run PLAN` | Run or resume a pipeline or a job that loads a table. `--progress` **(dev)** reports on standard error |
 | `refresh PLAN` **dev** | [Add new monthly files](docs/refresh.md) to an export without redoing the old ones |
+| `check PLAN` **dev** | [Compare a job with its PostgreSQL table](docs/unified-pipeline.md#check-before-loading) without loading |
+| `verify PLAN` **dev** | [Reconcile loaded rows](docs/unified-pipeline.md#reconcile-after-loading) with the PostgreSQL table |
+| `pg-schema TABLE` **dev** | [Show the columns of a PostgreSQL table](docs/connectors.md#inspecting-a-table) |
 | `inspect DIR` | Show the checkpoint of an output directory |
 | `run INPUT.jsonl DIR` | Run the [legacy fixed-schema runner](docs/legacy-runner.md) |
 | `sqlite-load FILE DB`, `sqlite-export DB DIR` | Transfer to and from SQLite |
@@ -135,8 +165,11 @@ The table covers this branch. Commands marked **dev** are newer than alpha.2.
 | `pg-load-columns FILE TABLE`, `sqlite-load-columns FILE DB TABLE` | Load JSONL into [table columns](docs/connectors.md#table-columns) |
 | `parquet FILE DIR` | Convert a JSONL file to Parquet |
 | `docx-export FILE DIR TABLE` **dev** | [Export a table of a Word document](docs/connectors.md#word-documents) to JSONL |
+| `bundle JOB`, `bundle-check JOB`, `bundle-preview JOB ROWS`, `bundle-status DIR` **dev** | [Publish a verifiable delivery of store records](docs/file-exchange.md) with quality, duplicate and change reports. Files only, no database |
 
 Exit codes: 0 success, 1 run failure, 2 invalid usage or plan, 3 completed with rejected rows.
+
+A backend or an assistant can drive `bundle` over MCP through the separate [TypeScript adapter](mcp/README.md). The executable does not depend on it.
 
 ## Checkpoints and recovery
 
@@ -219,6 +252,7 @@ examples/     Runnable plans and input files
 docs/         Contracts, connectors, recovery and the engineering guide
 experiments/  Raw benchmark and recovery results
 scripts/      Repository checks and release packaging
+mcp/          Optional MCP server over the command line, a separate TypeScript package
 site/         Landing page, a separate Blood package
 ```
 

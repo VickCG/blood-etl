@@ -1,0 +1,61 @@
+namespace etl
+
+pub struct EntityPair {
+    pub current: Option<Group>
+    pub previous: Option<EntityView>
+}
+
+fn entity_key(entity: EntityPair) -> str {
+    if entity.current is .Some(group) { return group.first.id.clone() }
+    if entity.previous is .Some(before) { return before.id.clone() }
+    ""
+}
+
+fn before_pointer(entity: EntityPair) -> str {
+    let .Some(before) = entity.previous else { return "null" }
+    "{\"evidenceRef\":${std.json.encode(before.reference)}}"
+}
+
+fn after_pointer(entity: EntityPair) -> str {
+    let .Some(group) = entity.current else { return "null" }
+    let reference = std.json.encode(group.first.reference)
+    "{\"row\":${group.first.row},\"evidenceRef\":$reference}"
+}
+
+fn change_line(analysis: Analysis, entity: EntityPair, change: Change) -> str {
+    let head = "{\"entityKey\":${std.json.encode(entity_key(entity))}"
+    let kind = "\"classification\":${std.json.encode(change.classification)}"
+    let flags = "\"needsReview\":${change.needs_review},\"actionable\":${change.actionable}"
+    let formatting = "\"formattingOnly\":${change.formatting_only}"
+    let fields = "\"changedFields\":${std.json.encode(change.fields)}"
+    let reasons = "\"reasons\":${std.json.encode(change.reasons)}"
+    let pointers = "\"before\":${before_pointer(entity)},\"after\":${after_pointer(entity)}"
+    let rules = "\"rulesVersion\":${std.json.encode(analysis.rules_version)}"
+    let run = "\"runId\":${std.json.encode(analysis.run_id)}"
+    let baseline = "\"baselineId\":${std.json.encode(analysis.baseline_id)}"
+    "$head,$kind,$flags,$formatting,$fields,$reasons,$pointers,$rules,$run,$baseline}"
+}
+
+fn evidence_references(entity: EntityPair) -> Vec<str> {
+    let references: Vec<str> = []
+    if entity.previous is .Some(before) { references.push(before.reference.clone()) }
+    let .Some(group) = entity.current else { return references }
+    references.push(group.first.reference.clone())
+    if group.conflict is .Some(other) { references.push(other.reference.clone()) }
+    references
+}
+
+fn member_count(entity: EntityPair) -> u64 {
+    let .Some(group) = entity.current else { return 0 }
+    group.members
+}
+
+fn review_line(analysis: Analysis, entity: EntityPair, change: Change) -> str {
+    let case_id = "${analysis.run_id}:${analysis.tally.review}"
+    let head = "{\"caseId\":${std.json.encode(case_id)}"
+    let key = "\"entityKey\":${std.json.encode(entity_key(entity))}"
+    let reasons = "\"reasons\":${std.json.encode(change.reasons)}"
+    let members = "\"members\":${member_count(entity)}"
+    let references = "\"refs\":${std.json.encode(evidence_references(entity))}"
+    "$head,$key,$reasons,$members,$references}"
+}

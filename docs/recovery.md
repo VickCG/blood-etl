@@ -142,7 +142,7 @@ The [same workflow run](https://github.com/VickCG/blood-etl/actions/runs/5246765
 
 The first run of this test, on commit c9a8c22, broke 7 pg-export trials. psql exits 0 after a write to its output fails. It stops fetching at the end of the current 64-row batch, so the pending file could have a gap followed by more rows. The export checked only that ids increased, published the file and moved the watermark past the gap. In a reproduction with 3,000 rows and one failed write, the run reported success with 123 rows and the following run brought the total to 2,995.
 
-The export now asks PostgreSQL, in the same snapshot, for the row count and byte length of the delta and publishes nothing unless the received file matches both. [connector_test.py](../tests/connector_test.py) drops a row, and separately two bytes inside a row, from the output of a psql that still exits 0. It failed before the change and passes after it.
+The export now asks PostgreSQL, in the same snapshot, for the row count and byte length of the delta and publishes nothing unless the received file matches both. [connector_test.py](../tests/connector_test.py) drops a row, and separately two bytes inside a row, from the output of a psql that still exits 0. It failed before the change and passes after it. Later builds replaced `psql` with a built-in client, and [postgres_client_test.py](../tests/postgres_client_test.py) cuts its connection in the middle of an export instead.
 
 A directory exported by an earlier build during a full or failing disk may already miss rows. Export it again into a new directory.
 
@@ -189,6 +189,20 @@ Run on the release build with [column selection](typed-pipelines.md#selecting-co
 | Before the last part | 6 | 6 MB | 0.05 s |
 
 The times are smaller than the uninterrupted run scaled by the input left, because a restarted run reads cached input. Checking a complete run, which reads every committed byte, took 0.013 s. Verification grows with committed output, so it costs more when the output is as large as the input.
+
+## File delivery, 2026-12-29
+
+Run on a release build with [file delivery](file-exchange.md), on an Ubuntu 24.04 x86-64 virtual machine.
+
+| Step, in order | State if interrupted here |
+| --- | --- |
+| Write the first checkpoint | No delivery file. A temporary file in `producer-state` at most |
+| Seal a candidate or rejected part, then replace the checkpoint | A part the checkpoint does not name. It is removed and written again |
+| Rebuild the sort and write duplicate, change and review parts | All of them are removed and rebuilt |
+| Write `quality.json`, `summary.json` and `parts.jsonl` | No manifest, so no delivery. They and their temporaries are replaced or removed |
+| Publish `manifest.json` | No manifest or a complete delivery |
+
+[delivery_recovery_test.py](../tests/delivery_recovery_test.py) publishes 3,202 rows with rejects, duplicates and a baseline, in several parts. It kills the process at every `fsync` and `renameat`, fails each of them with `EIO` and samples `ENOSPC` from `openat` and `write`. After each of the 187 interruptions either no manifest existed or the delivery matched the uninterrupted one, and the rerun produced the same bytes. The first run of this test found a metadata temporary that a resume left in `delivery`, where a reader would refuse it. It is now removed. Power loss is not covered.
 
 ## Not covered
 

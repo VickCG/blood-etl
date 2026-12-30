@@ -1,0 +1,171 @@
+namespace etl
+
+const CODE_SHIFT: u64 = 2_097_152
+const FIRST_MARK_CODE: u32 = 768
+const LAST_MARK_CODE: u32 = 879
+const CAPITAL_STROKED_D: u32 = 272
+const SMALL_STROKED_D: u32 = 273
+const PLAIN_CAPITAL_D: u32 = 68
+const PLAIN_SMALL_D: u32 = 100
+
+pub struct Normalizer {
+    pub composites: Map<u64, u32>
+    pub parts: Map<u32, u64>
+    pub classes: Map<u32, u32>
+    pub aliases: Map<u32, u32>
+}
+
+fn table_codes(table: str) -> Vec<u32> {
+    let codes = code_points(table)
+    let kept: Vec<u32> = []
+    for index in 0..codes.len() {
+        if codes[index] != 10 { kept.push(codes[index]) }
+    }
+    kept
+}
+
+fn pair_of(first: u32, second: u32) -> u64 {
+    first.to_u64() * CODE_SHIFT + second.to_u64()
+}
+
+fn load_compositions(mut normalizer: Normalizer) {
+    let codes = table_codes(LATIN_COMPOSITIONS)
+    let at: u64 = 0
+    while at + 2 < codes.len() {
+        let pair = pair_of(codes[at + 1], codes[at + 2])
+        normalizer.composites.put(pair, codes[at])
+        normalizer.parts.put(codes[at], pair)
+        at += 3
+    }
+}
+
+fn load_pairs(table: str, mut mapping: Map<u32, u32>) {
+    let codes = table_codes(table)
+    let at: u64 = 0
+    while at + 1 < codes.len() {
+        mapping.put(codes[at], codes[at + 1])
+        at += 2
+    }
+}
+
+fn new_normalizer() -> Normalizer {
+    let normalizer = Normalizer {
+        composites: std.Map.new(), parts: std.Map.new(),
+        classes: std.Map.new(), aliases: std.Map.new()
+    }
+    load_compositions(mut normalizer)
+    load_pairs(MARK_CLASSES, mut normalizer.classes)
+    load_pairs(MARK_ALIASES, mut normalizer.aliases)
+    normalizer
+}
+
+fn combining_class(normalizer: Normalizer, code: u32) -> u32 {
+    normalizer.classes.get_cloned(code) ?? 0
+}
+
+fn push_decomposed(normalizer: Normalizer, code: u32, mut output: Vec<u32>) {
+    if normalizer.parts.get_cloned(code) is .Some(pair) {
+        push_decomposed(normalizer, (pair / CODE_SHIFT).to_u32(), mut output)
+        output.push((pair % CODE_SHIFT).to_u32())
+        return
+    }
+    output.push(normalizer.aliases.get_cloned(code) ?? code)
+}
+
+fn is_misordered(normalizer: Normalizer, codes: Vec<u32>, at: u64) -> bool {
+    if at == 0 { return false }
+    let class = combining_class(normalizer, codes[at])
+    class != 0 && combining_class(normalizer, codes[at - 1]) > class
+}
+
+fn order_marks(normalizer: Normalizer, mut codes: Vec<u32>) {
+    let at: u64 = 1
+    while at < codes.len() {
+        if !is_misordered(normalizer, codes, at) {
+            at += 1
+            continue
+        }
+        let earlier = codes[at - 1]
+        codes[at - 1] = codes[at]
+        codes[at] = earlier
+        at -= 1
+    }
+}
+
+fn decompose_text(normalizer: Normalizer, text: str) -> Vec<u32> {
+    let codes = code_points(text)
+    let decomposed: Vec<u32> = []
+    for index in 0..codes.len() { push_decomposed(normalizer, codes[index], mut decomposed) }
+    order_marks(normalizer, mut decomposed)
+    decomposed
+}
+
+pub struct Composition {
+    pub output: Vec<u32>
+    pub starter: Option<u64>
+    pub previous_class: u32
+}
+
+fn composite_with(normalizer: Normalizer, state: Composition, code: u32) -> Option<u32> {
+    let .Some(starter) = state.starter else { return .None }
+    let is_adjacent = state.output.len() == starter + 1
+    let is_unblocked = state.previous_class != 0
+        && state.previous_class < combining_class(normalizer, code)
+    if !is_adjacent && !is_unblocked { return .None }
+    normalizer.composites.get_cloned(pair_of(state.output[starter], code))
+}
+
+fn compose_next(normalizer: Normalizer, code: u32, mut state: Composition) {
+    if composite_with(normalizer, state, code) is .Some(composite) {
+        let at = state.starter ?? 0
+        state.output[at] = composite
+        return
+    }
+    let class = combining_class(normalizer, code)
+    if class == 0 { state.starter = .Some(state.output.len()) }
+    state.previous_class = class
+    state.output.push(code)
+}
+
+fn compose_codes(normalizer: Normalizer, codes: Vec<u32>) -> Vec<u32> {
+    let state = Composition { output: [], starter: .None, previous_class: 0 }
+    for index in 0..codes.len() { compose_next(normalizer, codes[index], mut state) }
+    state.output.clone()
+}
+
+fn to_nfc(normalizer: Normalizer, text: str) -> str {
+    text_of_codes(compose_codes(normalizer, decompose_text(normalizer, text)))
+}
+
+fn search_key(normalizer: Normalizer, text: str) -> str {
+    let lowered = std.text.lower(to_nfc(normalizer, text))
+    collapse_script_spaces(to_nfc(normalizer, lowered))
+}
+
+fn unaccented_code(code: u32) -> u32 {
+    if code == SMALL_STROKED_D { return PLAIN_SMALL_D }
+    if code == CAPITAL_STROKED_D { return PLAIN_CAPITAL_D }
+    code
+}
+
+fn strip_accents(normalizer: Normalizer, text: str) -> str {
+    let codes = decompose_text(normalizer, text)
+    let kept: Vec<u32> = []
+    for index in 0..codes.len() {
+        let code = codes[index]
+        if code >= FIRST_MARK_CODE && code <= LAST_MARK_CODE { continue }
+        kept.push(unaccented_code(code))
+    }
+    text_of_codes(kept)
+}
+
+test "composed and decomposed Vietnamese share one key" {
+    let normalizer = new_normalizer()
+    let composed = "H\u{1ed3}ng Tr\u{e0} \u{110}\u{1ead}m \u{1ec7}"
+    let decomposed = "Ho\u{302}\u{300}ng Tra\u{300} \u{110}a\u{302}\u{323}m e\u{302}\u{323}"
+    assert to_nfc(normalizer, decomposed) == composed
+    assert to_nfc(normalizer, composed) == composed
+    assert search_key(normalizer, "  H\u{1ed2}NG   TR\u{c0} ") == "h\u{1ed3}ng tr\u{e0}"
+    assert strip_accents(normalizer, composed) == "Hong Tra Dam e"
+    assert to_nfc(normalizer, "u\u{323}\u{31b}") == "\u{1ef1}"
+}

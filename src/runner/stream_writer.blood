@@ -1,0 +1,66 @@
+namespace etl
+
+const ORDINAL_DIGITS: u64 = 6
+
+pub struct StreamWriter {
+    pub root: str
+    pub stream: str
+    pub buffer: std.bytes.Bytes
+    pub rows: u64
+    pub parts: u64
+}
+
+fn new_stream_writer(root: str, stream: str, parts: u64) -> StreamWriter {
+    StreamWriter {
+        root: root.clone(), stream: stream.clone(), buffer: std.bytes.Bytes.new(),
+        rows: 0, parts: parts
+    }
+}
+
+fn part_name(ordinal: u64) -> str {
+    let digits = "$ordinal"
+    let name = "part-"
+    for index in std.text.len(digits)..ORDINAL_DIGITS { std.text.push(mut name, "0") }
+    std.text.push(mut name, digits)
+    std.text.push(mut name, ".jsonl")
+    name
+}
+
+fn push_stream_line(mut writer: StreamWriter, line: str) fails { DeliveryRefused } {
+    if std.text.len(line) >= MAX_DELIVERED_LINE_BYTES {
+        fail DeliveryRefused { code: "E_RECORD_SIZE" }
+    }
+    writer.buffer.push_str(line)
+    writer.buffer.push_byte(NEWLINE)
+    writer.rows += 1
+}
+
+fn is_part_full(writer: StreamWriter) -> bool {
+    writer.buffer.len() >= DELIVERY_PART_BYTES
+}
+
+fn seal_stream_part(mut writer: StreamWriter, mut entries: Vec<PartEntry>)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    if writer.buffer.len() == 0 { return }
+    let ordinal = writer.parts + 1
+    if ordinal > MAX_STREAM_PARTS { fail DeliveryRefused { code: "E_LIMIT" } }
+
+    let root = writer.root.clone()
+    let stream = writer.stream.clone()
+    ensure_durable_directory(root, stream)?
+    let path = "$stream/${part_name(ordinal)}"
+    std.sys.Fs.write_durable("$root/$path", writer.buffer.view_of(), .Stable)?
+
+    entries.push(PartEntry {
+        stream: stream, ordinal: ordinal, path: path, bytes: writer.buffer.len(),
+        rows: writer.rows, sha256: hex_digest(writer.buffer.view_of())
+    })
+    writer.parts = ordinal
+    writer.rows = 0
+    writer.buffer.clear()
+}
+
+test "parts are named by their ordinal" {
+    assert part_name(1) == "part-000001.jsonl"
+    assert part_name(1024) == "part-001024.jsonl"
+}

@@ -1,0 +1,131 @@
+namespace etl
+
+const QUALITY_PASS: str = "pass"
+const QUALITY_HOLD: str = "hold"
+
+@derive(std.Json, Copy)
+pub struct Coordinates {
+    pub numerator: u64
+    pub denominator: u64
+}
+
+@derive(std.Json)
+pub struct BaselineCount {
+    pub id: str
+    pub records: u64
+}
+
+@derive(std.Json, Copy)
+pub struct CountChange {
+    pub previous: u64
+    pub current: u64
+    pub decline_basis_points: u64
+}
+
+@derive(std.Json)
+pub struct QualityReport {
+    pub status: str
+    pub reasons: Vec<str>
+    pub coverage: str
+    pub schema: str
+    pub counts: IngestCounts
+    pub missing_coordinates: u64
+    pub gps_coverage: Coordinates
+    pub duplicate_keys: u64
+    pub conflict_keys: u64
+    pub baseline: Option<BaselineCount>
+    pub count_change: Option<CountChange>
+    pub reject_basis_points: u64
+    pub thresholds: Thresholds
+}
+
+@derive(std.Json)
+pub struct StreamTotal {
+    pub stream: str
+    pub parts: u64
+    pub rows: u64
+}
+
+@derive(std.Json)
+pub struct SummaryReport {
+    pub run_id: str
+    pub mode: str
+    pub counts: IngestCounts
+    pub comparison: Tally
+    pub streams: Vec<StreamTotal>
+}
+
+pub struct ReportFacts {
+    pub job: DeliveryJob
+    pub counts: IngestCounts
+    pub tally: Tally
+    pub entries: Vec<PartEntry>
+}
+
+fn quality_facts(facts: ReportFacts) -> QualityFacts {
+    QualityFacts {
+        is_comparison: facts.job.mode == "comparison",
+        coverage_is_complete: facts.job.coverage == "complete",
+        allows_empty: facts.job.allow_empty,
+        has_baseline: facts.job.baseline is .Some(_),
+        counts: facts.counts, tally: facts.tally.clone(),
+        thresholds: facts.job.thresholds
+    }
+}
+
+fn baseline_count(facts: ReportFacts) -> Option<BaselineCount> {
+    let .Some(baseline) = facts.job.baseline else { return .None }
+    .Some(BaselineCount { id: baseline.id.clone(), records: facts.tally.baseline_records })
+}
+
+fn count_change_of(facts: ReportFacts) -> Option<CountChange> {
+    if facts.job.baseline is .None { return .None }
+    let previous = facts.tally.baseline_records
+    let current = facts.tally.unique_keys
+    .Some(CountChange {
+        previous: previous, current: current,
+        decline_basis_points: decline_basis_points(previous, current)
+    })
+}
+
+fn build_quality(facts: ReportFacts) -> QualityReport {
+    let reasons = gate_reasons(quality_facts(facts))
+    let status = if reasons.len() == 0 { QUALITY_PASS } else { QUALITY_HOLD }
+    let located = facts.counts.valid - facts.counts.unlocated
+    QualityReport {
+        status: status.clone(), reasons: reasons, coverage: facts.job.coverage.clone(),
+        schema: "passed", counts: facts.counts,
+        missing_coordinates: facts.counts.unlocated,
+        gps_coverage: Coordinates { numerator: located, denominator: facts.counts.valid },
+        duplicate_keys: facts.tally.duplicate_keys, conflict_keys: facts.tally.conflict_keys,
+        baseline: baseline_count(facts), count_change: count_change_of(facts),
+        reject_basis_points: share_basis_points(facts.counts.rejected, facts.counts.input),
+        thresholds: facts.job.thresholds
+    }
+}
+
+fn delivered_streams(mode: str) -> Vec<str> {
+    if mode == "ingestion" { return ["candidates", "rejected", "duplicates"] }
+    ["candidates", "rejected", "duplicates", "changes", "review"]
+}
+
+fn stream_total(entries: Vec<PartEntry>, stream: str) -> StreamTotal {
+    let total = StreamTotal { stream: stream.clone(), parts: 0, rows: 0 }
+    for index in 0..entries.len() {
+        if entries[index].stream != stream { continue }
+        total.parts += 1
+        total.rows += entries[index].rows
+    }
+    total
+}
+
+fn build_summary(facts: ReportFacts) -> SummaryReport {
+    let names = delivered_streams(facts.job.mode)
+    let streams: Vec<StreamTotal> = []
+    for index in 0..names.len() { streams.push(stream_total(facts.entries, names[index])) }
+
+    SummaryReport {
+        run_id: facts.job.identity.run_id.clone(), mode: facts.job.mode.clone(),
+        counts: facts.counts, comparison: facts.tally.clone(), streams: streams
+    }
+}

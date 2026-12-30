@@ -1,0 +1,173 @@
+namespace etl
+
+const MAX_STORE_TEXT_UNITS: u64 = 2000
+const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991
+const MAX_LATITUDE_DEGREES: f64 = 90.0
+const MAX_LONGITUDE_DEGREES: f64 = 180.0
+const EXPONENT_LOWER_BYTE: u8 = 101
+const EXPONENT_UPPER_BYTE: u8 = 69
+
+pub enum RawValue {
+    Absent
+    Null
+    Text(str)
+    Numeric(str)
+    Unsupported
+}
+
+pub struct Store {
+    pub source_record_id: str
+    pub country_code: str
+    pub name: str
+    pub address: str
+    pub latitude: Option<str>
+    pub longitude: Option<str>
+}
+
+pub struct FieldRefusal {
+    pub code: str
+    pub column: u64
+}
+
+fn refuse_field(code: str, column: u64) -> FieldRefusal {
+    FieldRefusal { code: code.clone(), column: column }
+}
+
+fn require_text_value(value: str, column: u64) -> str fails { FieldRefusal } {
+    let trimmed = trim_script_spaces(value)
+    if trimmed == "" { fail refuse_field("E_REQUIRED", column) }
+    if utf16_length(trimmed) > MAX_STORE_TEXT_UNITS { fail refuse_field("E_TOO_LONG", column) }
+    trimmed
+}
+
+fn require_string(values: Vec<RawValue>, column: u64) -> str fails { FieldRefusal } {
+    match values[column].clone() {
+        .Text(value) => require_text_value(value, column)?,
+        .Absent => { fail refuse_field("E_REQUIRED", column) }
+        .Null => { fail refuse_field("E_REQUIRED", column) }
+        _ => { fail refuse_field("E_TYPE", column) }
+    }
+}
+
+fn is_whole_number(token: str) -> bool {
+    let parsed: Option<i64> = try std.num.parse_i64(token)
+    let .Some(number) = parsed else { return false }
+    if number > MAX_SAFE_INTEGER || number < -MAX_SAFE_INTEGER { return false }
+    std.json.encode(number) == token
+}
+
+fn require_record_id(values: Vec<RawValue>) -> str fails { FieldRefusal } {
+    if values[0].clone() is .Numeric(token) {
+        if !is_whole_number(token) { fail refuse_field("E_TYPE", 0) }
+        return token
+    }
+    require_string(values, 0)?
+}
+
+fn require_country(values: Vec<RawValue>) -> str fails { FieldRefusal } {
+    let .Text(value) = values[1].clone() else { fail refuse_field("E_COUNTRY", 1) }
+    if std.text.len(value) != 2 { fail refuse_field("E_COUNTRY", 1) }
+    if !std.text.is_ascii_upper(std.text.byte(value, 0)) { fail refuse_field("E_COUNTRY", 1) }
+    if !std.text.is_ascii_upper(std.text.byte(value, 1)) { fail refuse_field("E_COUNTRY", 1) }
+    value
+}
+
+fn coordinate_text(value: RawValue, column: u64) -> Option<str> fails { FieldRefusal } {
+    match value {
+        .Absent => .None,
+        .Numeric(token) => .Some(token.clone()),
+        .Text(text) => .Some(trim_script_spaces(text)),
+        _ => { fail refuse_field("E_TYPE", column) }
+    }
+}
+
+fn is_decimal_literal(token: str) -> bool {
+    if token == "" { return false }
+    for index in 0..std.text.len(token) {
+        let byte = std.text.byte(token, index)
+        if std.text.is_ascii_digit(byte) || byte == DOT_BYTE { continue }
+        if byte == PLUS_BYTE || byte == DASH_BYTE { continue }
+        if byte != EXPONENT_LOWER_BYTE && byte != EXPONENT_UPPER_BYTE { return false }
+    }
+    true
+}
+
+fn parse_coordinate(token: str, column: u64) -> f64 fails { FieldRefusal } {
+    if !is_decimal_literal(token) { fail refuse_field("E_COORDINATE", column) }
+    let parsed: Option<f64> = try std.num.parse_f64(token)
+    let .Some(number) = parsed else { fail refuse_field("E_COORDINATE", column) }
+    if !std.f64.is_finite(number) { fail refuse_field("E_COORDINATE", column) }
+    number
+}
+
+fn optional_coordinate(values: Vec<RawValue>, column: u64) -> Option<f64> fails { FieldRefusal } {
+    let .Some(token) = coordinate_text(values[column].clone(), column)? else { return .None }
+    let number = parse_coordinate(token, column)?
+    let limit = if column == 4 { MAX_LATITUDE_DEGREES } else { MAX_LONGITUDE_DEGREES }
+    if number > limit || number < -limit { fail refuse_field("E_COORDINATE_RANGE", column) }
+    .Some(number)
+}
+
+fn format_coordinate(number: f64) -> str {
+    if number == 0.0 { return "0" }
+    let text = ""
+    std.text.push_f64_shortest(mut text, number)
+    text
+}
+
+fn require_point(values: Vec<RawValue>, mut store: Store) fails { FieldRefusal } {
+    let latitude = optional_coordinate(values, 4)?
+    let longitude = optional_coordinate(values, 5)?
+    if latitude is .None && longitude is .None { return }
+
+    let .Some(north) = latitude else { fail refuse_field("E_COORDINATE_PAIR", 4) }
+    let .Some(east) = longitude else { fail refuse_field("E_COORDINATE_PAIR", 5) }
+    if north == 0.0 && east == 0.0 { fail refuse_field("E_COORDINATE_ORIGIN", 4) }
+    store.latitude = .Some(format_coordinate(north))
+    store.longitude = .Some(format_coordinate(east))
+}
+
+fn validate_store(values: Vec<RawValue>) -> Store fails { FieldRefusal } {
+    let source_record_id = require_record_id(values)?
+    let country_code = require_country(values)?
+    let name = require_string(values, 2)?
+    let address = require_string(values, 3)?
+    let store = Store {
+        source_record_id: source_record_id, country_code: country_code,
+        name: name, address: address, latitude: .None, longitude: .None
+    }
+    require_point(values, mut store)?
+    store
+}
+
+priv fn sample_values(id: RawValue, latitude: RawValue, longitude: RawValue) -> Vec<RawValue> {
+    [id.clone(), .Text("VN"), .Text("  Sample Tea "), .Text("10 Example Street"), latitude.clone(), longitude.clone()]
+}
+
+priv fn sample_refusal(values: Vec<RawValue>) -> str {
+    try {
+        let _ = validate_store(values)?
+        ""
+    } catch {
+        FieldRefusal { code, column } => "$code:$column"
+    }
+}
+
+test "stores keep leading zeros and refuse unsafe identifiers" {
+    let found: Option<Store> = try validate_store(sample_values(.Text("001"), .Absent, .Absent))
+    assert found is .Some(store) && store.source_record_id == "001" && store.name == "Sample Tea"
+    assert sample_refusal(sample_values(.Numeric("17"), .Absent, .Absent)) == ""
+    assert sample_refusal(sample_values(.Numeric("1.0"), .Absent, .Absent)) == "E_TYPE:0"
+    assert sample_refusal(sample_values(.Numeric("9007199254740993"), .Absent, .Absent)) == "E_TYPE:0"
+    assert sample_refusal(sample_values(.Text("  "), .Absent, .Absent)) == "E_REQUIRED:0"
+}
+
+test "coordinates come together, in range and away from the origin" {
+    assert sample_refusal(sample_values(.Text("a"), .Text("0"), .Text("105.8"))) == ""
+    assert sample_refusal(sample_values(.Text("a"), .Text("21"), .Absent)) == "E_COORDINATE_PAIR:5"
+    assert sample_refusal(sample_values(.Text("a"), .Text("0"), .Numeric("-0.0"))) == "E_COORDINATE_ORIGIN:4"
+    assert sample_refusal(sample_values(.Text("a"), .Text("91"), .Text("1"))) == "E_COORDINATE_RANGE:4"
+    assert sample_refusal(sample_values(.Text("a"), .Text("0x1A"), .Text("1"))) == "E_COORDINATE:4"
+    assert sample_refusal(sample_values(.Text("a"), .Text(""), .Text("1"))) == "E_COORDINATE:4"
+    assert sample_refusal(sample_values(.Text("a"), .Null, .Text("1"))) == "E_TYPE:4"
+}

@@ -1,21 +1,9 @@
 namespace etl
 
-const TOTALS_SUFFIX: str = ".totals"
-const MAX_TOTALS_BYTES: u64 = 256
-
-@derive(std.Json, Copy)
-pub struct SnapshotTotals {
-    pub rows: u64
-    pub bytes: u64
-}
-
-fn database_settings() -> Vec<str> needs { std.sys.Env } fails { InvalidConnector } {
-    let host = required_setting("PGHOST")?
-    let port = required_setting("PGPORT")?
-    let database = required_setting("PGDATABASE")?
-    let user = required_setting("PGUSER")?
-    [host, port, database, user]
-}
+const STAGE_TABLE: str = "CREATE TEMP TABLE stage (payload jsonb NOT NULL) ON COMMIT DROP"
+const STAGE_COPY: str = "COPY stage FROM STDIN WITH (FORMAT csv, DELIMITER E'\\x01', QUOTE E'\\x02')"
+const ROW_OUTPUT: str = "TO STDOUT WITH (FORMAT csv, DELIMITER E'\\x01', QUOTE E'\\x02')"
+const EXPORT_BUFFER_BYTES: u64 = 262_144
 
 fn postgres_source(table: str) -> str needs { std.sys.Env } fails { InvalidConnector } {
     check_table(table)?
@@ -26,53 +14,79 @@ fn postgres_source(table: str) -> str needs { std.sys.Env } fails { InvalidConne
     "pg:${std.hash.xxh64(identity.view_of(), 0)}"
 }
 
-fn required_setting(name: str) -> str needs { std.sys.Env } fails { InvalidConnector } {
-    if std.sys.Env.var(name) is .Some(value) && value != "" { return value }
-    fail InvalidConnector {}
-}
-
-fn postgres_snapshot(table: str, after: i64, path: str) -> std.sys.Command {
-    let snapshot = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
+fn export_postgres(table: str, after: i64, path: str) -> u64
+    needs { PostgresAccess } fails { ConnectorFailure, InvalidConnector } {
+    check_table(table)?
     let predicate = if after == 0 { "TRUE" } else { "id > $after" }
     let from_table = "FROM public.\"$table\" AS source"
     let query = "SELECT row_to_json(source) $from_table WHERE $predicate ORDER BY id"
-    let redirect = "\\o '$path$TOTALS_SUFFIX'"
-    let line_bytes = "octet_length(convert_to(row_to_json(source)::text, current_setting('client_encoding'))) + 1"
-    let sizes = "'rows', count(*), 'bytes', coalesce(sum($line_bytes), 0)"
-    let totals = "SELECT json_build_object($sizes) $from_table WHERE $predicate"
-    let arguments: Vec<str> = [
-        "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1", "-v", "FETCH_COUNT=64",
-        "-c", snapshot, "-c", query, "-c", redirect, "-c", totals, "-c", "COMMIT"
-    ]
-    connector_command("psql", arguments, .File { path: path.clone() })
+    with_postgres({ mut conn => read_snapshot(mut conn, query, path) })?
 }
 
-fn stage_copy(path: str) -> str {
-    "\\copy stage FROM '$path' WITH (FORMAT csv, DELIMITER E'\\x01', QUOTE E'\\x02')"
+fn read_snapshot(mut conn: pg.Conn, query: str, path: str)
+    -> Result<u64, pg.Error> needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    let snapshot = pg.TxOptions { isolation: .RepeatableRead, read_only: true }
+    try {
+        .Ok(conn.tx_with(snapshot, { mut session => write_export_rows(mut session, query, path)? })?)
+    } catch {
+        std.sys.IoError => local_failure()
+        e => .Err(e)
+    }
+}
+
+fn write_export_rows(mut conn: pg.Conn, query: str, path: str) -> u64
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll } fails { pg.Error, std.sys.IoError } {
+    let output = std.sys.Fs.open(path, .ReadWriteCreateTrunc)?
+    defer std.sys.Fs.close_quiet(move output)
+    let buffer = std.bytes.Bytes.new()
+    let rows = conn.copy_out("COPY ($query) $ROW_OUTPUT", { chunk =>
+        buffer.push_bytes(chunk)
+        if buffer.len() >= EXPORT_BUFFER_BYTES {
+            std.sys.Fs.write_all(output, buffer.view_of())?
+            buffer.clear()
+        }
+    })?
+    std.sys.Fs.write_all(output, buffer.view_of())?
+    rows
+}
+
+fn copy_into_stage(mut conn: pg.Conn, path: str)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll } fails { pg.Error, std.sys.IoError } {
+    let _ = conn.simple_query(STAGE_TABLE)?
+    let input = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move input)
+    let chunk = std.bytes.Bytes.new()
+    let offset: u64 = 0
+    let _ = conn.copy_in(STAGE_COPY, { mut message =>
+        chunk.clear()
+        let count = std.sys.Fs.read_at(input, offset, READ_CHUNK_BYTES, mut chunk)?
+        offset += count
+        message.append_copy(chunk.view_of().to_vec())
+        count > 0
+    })?
 }
 
 fn load_postgres(path: str, table: str)
-    needs { std.sys.Process, std.sys.Clock, std.sys.Env }
-    fails { std.sys.IoError, ConnectorFailure, InvalidConnector } {
+    needs { PostgresAccess } fails { ConnectorFailure, InvalidConnector } {
     check_table(table)?
-    database_settings()?
-    let stage = "CREATE TEMP TABLE stage (payload jsonb NOT NULL) ON COMMIT DROP"
     let target = "INSERT INTO public.\"$table\" AS destination (id, payload)"
     let select_rows = "SELECT (payload->>'id')::bigint, payload FROM stage"
     let update = "ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload"
     let changed = "WHERE destination.payload IS DISTINCT FROM EXCLUDED.payload"
-    let arguments: Vec<str> = [
-        "-X", "-w", "-q", "-v", "ON_ERROR_STOP=1", "-1",
-        "-c", stage, "-c", stage_copy(path), "-c", "$target $select_rows $update $changed"
-    ]
-    run_client(connector_command("psql", arguments, .Null))?
+    let upsert = "$target $select_rows $update $changed"
+    let _ = with_postgres({ mut conn => upsert_payloads(mut conn, path, upsert) })?
 }
 
-fn verify_snapshot(path: str, delta: Transfer) needs { std.sys.Fs }
-    fails { std.sys.IoError, std.Malformed, std.json.Bad, ConnectorFailure } {
-    let totals_path = "$path$TOTALS_SUFFIX"
-    if std.sys.Fs.stat(totals_path)?.len > MAX_TOTALS_BYTES { fail ConnectorFailure {} }
-    let totals = std.json.decode<SnapshotTotals>(std.sys.Fs.read_text(totals_path)?)?
-    if totals.rows != delta.rows || totals.bytes != std.sys.Fs.stat(path)?.len { fail ConnectorFailure {} }
-    std.sys.Fs.remove(totals_path)?
+fn upsert_payloads(mut conn: pg.Conn, path: str, upsert: str)
+    -> Result<bool, pg.Error> needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    try {
+        .Ok(conn.tx({ mut session =>
+            copy_into_stage(mut session, path)?
+            let _ = session.simple_query(upsert)?
+            true
+        })?)
+    } catch {
+        std.sys.IoError => local_failure()
+        e => .Err(e)
+    }
 }
