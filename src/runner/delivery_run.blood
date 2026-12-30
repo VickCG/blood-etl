@@ -9,13 +9,19 @@ pub struct DeliveryRequest {
     pub shows_progress: bool
 }
 
+pub struct SourceRun {
+    pub setup: IngestSetup
+    pub input: FileRef
+    pub shows_progress: bool
+}
+
 fn attempt_path(job: DeliveryJob, file: FileRef) -> str {
     "${job.directory}/${file.path}"
 }
 
-fn verify_file(job: DeliveryJob, file: FileRef, code: str)
+fn verify_file(directory: str, file: FileRef, code: str)
     -> u64 needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
-    let (digest, bytes) = sha256_file(attempt_path(job, file), MAX_SNAPSHOT_BYTES)?
+    let (digest, bytes) = sha256_file("$directory/${file.path}", MAX_SNAPSHOT_BYTES)?
     if digest != file.sha256 { fail DeliveryRefused { code: code.clone() } }
     bytes
 }
@@ -25,16 +31,16 @@ fn verify_baseline(job: DeliveryJob) needs { std.sys.Fs } fails { std.sys.IoErro
     if !std.sys.Fs.exists(attempt_path(job, baseline.file))? {
         fail DeliveryRefused { code: "E_BASELINE" }
     }
-    let _ = verify_file(job, baseline.file, "E_BASELINE")?
+    let _ = verify_file(job.directory, baseline.file, "E_BASELINE")?
 }
 
 fn verify_inputs(job: DeliveryJob)
     -> u64 needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
-    let _ = verify_file(job, job.plan, "E_PLAN_DIGEST")?
-    let input_bytes = verify_file(job, job.input, "E_INPUT_CHANGED")?
+    let _ = verify_file(job.directory, job.plan, "E_PLAN_DIGEST")?
+    let input_bytes = verify_file(job.directory, job.input, "E_INPUT_CHANGED")?
     verify_baseline(job)?
     if job.decisions is .Some(decisions) {
-        let _ = verify_file(job, decisions.file, "E_INPUT_CHANGED")?
+        let _ = verify_file(job.directory, decisions.file, "E_INPUT_CHANGED")?
     }
     input_bytes
 }
@@ -44,39 +50,40 @@ fn prepare_directories(directory: str) needs { std.sys.Fs } fails { std.sys.IoEr
     ensure_durable_directory(directory, "delivery")?
 }
 
-fn resume_checkpoint(job: DeliveryJob, input_bytes: u64)
+fn resume_checkpoint(directory: str, fingerprint: str, input_bytes: u64)
     -> Checkpoint needs { std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, DeliveryRefused } {
-    if !std.sys.Fs.exists(checkpoint_path(job.directory))? {
-        let root = delivery_root(job.directory)
+    if !std.sys.Fs.exists(checkpoint_path(directory))? {
+        let root = delivery_root(directory)
         if std.sys.Fs.list(root)?.len() > 0 { fail DeliveryRefused { code: "E_STATE" } }
-        let fresh = new_checkpoint(job.fingerprint, input_bytes)
-        save_checkpoint(job.directory, fresh)?
+        let fresh = new_checkpoint(fingerprint, input_bytes)
+        save_checkpoint(directory, fresh)?
         return fresh.clone()
     }
-    let saved = read_checkpoint(job.directory)?
-    if saved.fingerprint != job.fingerprint { fail DeliveryRefused { code: "E_IDENTITY" } }
+    let saved = read_checkpoint(directory)?
+    if saved.fingerprint != fingerprint { fail DeliveryRefused { code: "E_IDENTITY" } }
     if saved.input_bytes != input_bytes || saved.offset > input_bytes {
         fail DeliveryRefused { code: "E_STATE" }
     }
     saved
 }
 
-fn complete_ingest(request: DeliveryRequest, checkpoint: Checkpoint)
+fn complete_ingest(source: SourceRun, checkpoint: Checkpoint)
     -> Checkpoint needs { std.sys.Fs, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
-    let job = request.job
+    let directory = source.setup.directory.clone()
     if checkpoint.phase == PHASE_ANALYZE {
-        verify_listed_parts(delivery_root(job.directory), checkpoint.parts)?
+        verify_listed_parts(delivery_root(directory), checkpoint.parts)?
         return checkpoint.clone()
     }
-    let input = std.sys.Fs.open(attempt_path(job, job.input), .ReadNonBlockNoFollow)?
+    let path = "$directory/${source.input.path}"
+    let input = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move input)
 
-    let ingest = new_ingest(delivery_setup(job, request.mapping), checkpoint)
-    ingest.shows_progress = request.shows_progress
+    let ingest = new_ingest(source.setup, checkpoint)
+    ingest.shows_progress = source.shows_progress
     ingest_source(input, mut ingest)?
-    let _ = verify_file(job, job.input, "E_INPUT_CHANGED")?
+    let _ = verify_file(directory, source.input, "E_INPUT_CHANGED")?
     ingest.checkpoint.clone()
 }
 
@@ -149,9 +156,13 @@ fn produce_delivery(request: DeliveryRequest, input_bytes: u64)
     fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
     let job = request.job
     prepare_directories(job.directory)?
-    let checkpoint = resume_checkpoint(job, input_bytes)?
+    let checkpoint = resume_checkpoint(job.directory, job.fingerprint, input_bytes)?
     remove_stale_metadata(delivery_root(job.directory))?
-    let ingested = complete_ingest(request, checkpoint)?
+    let source = SourceRun {
+        setup: delivery_setup(job, request.mapping), input: job.input.clone(),
+        shows_progress: request.shows_progress
+    }
+    let ingested = complete_ingest(source, checkpoint)?
     let analysis = analyze_snapshot(request, ingested)?
 
     let facts = ReportFacts {

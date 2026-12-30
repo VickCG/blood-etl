@@ -2,7 +2,7 @@
 
 `bundle` turns one immutable export of store records into a directory of JSONL parts and JSON reports that another program can verify before it loads anything. Blood ETL reads and writes files only here. It takes no database URL, driver setting or credential, and opens no connection. The program that consumes the delivery owns every database operation and every publication decision.
 
-This is an opt-in command of the development build. It does not change `run`, its manifests or its exit codes. A job of version 2 with a YAML [processing policy](processing-policy.md) is being built and cannot publish yet.
+This is an opt-in command of the development build. It does not change `run`, its manifests or its exit codes. A job of version 2 with a YAML [processing policy](processing-policy.md) is being built. Nothing it writes may be published yet.
 
 ## Commands
 
@@ -106,7 +106,7 @@ These rules are no looser than a schema that trims strings and coerces number-li
 
 Keys are NFC, lower case with whitespace collapsed. Folded keys also drop combining marks and map `đ` to `d`. NFC covers Latin letters and the combining marks U+0300–U+036F, which includes Vietnamese. Text of other scripts is left as read. Keys help to find candidates and never prove identity.
 
-`rejected`: `{"row","evidenceRef","code","field"}`, one primary reason per row, never the row itself. `field` is null for record-level failures.
+`rejected`: `{"row","evidenceRef","code","field"}`, one primary reason per row, never the row itself. `field` is null for record-level failures. A record that cannot be split into the declared fields is refused as a whole. Otherwise the reason is the first failure in the order `sourceRecordId`, `countryCode`, `name`, `address`, the value of `latitude`, the value of `longitude`, then the two as a pair.
 
 | Codes | Meaning |
 | --- | --- |

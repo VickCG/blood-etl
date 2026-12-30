@@ -1,0 +1,5 @@
+store_code,country,store_name,address,lat,lng
+001,VN,Sample A,10 Example Road,,
+002,VN,,20 Example Road,,
+003,VN,Sample C,30 Example Road,91,105.85
+004,VN,Sample D,40 Example Road,,

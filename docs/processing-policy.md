@@ -1,6 +1,6 @@
 # Processing policy (job version 2, in development)
 
-A version 2 job describes how to process a store snapshot with a reviewed YAML file instead of the JSON plan of [contract 1.0](file-exchange.md). This first stage covers field mappings and search keys. **It cannot publish a delivery.** `bundle-check` and `bundle-preview` work, `bundle` refuses a version 2 job with `E_UNSUPPORTED` and writes nothing. Version 1 jobs, plans and deliveries are unchanged. An earlier release refuses a version 2 job with `E_PLAN`.
+A version 2 job describes how to process a store snapshot with a reviewed YAML file instead of the JSON plan of [contract 1.0](file-exchange.md). This first stage covers field mappings and search keys. **Nothing it writes may be published.** `bundle-check` and `bundle-preview` work. `bundle` refuses a version 2 job with `E_UNSUPPORTED` and writes nothing, unless `--development` asks for a [held delivery](#development-delivery). Version 1 jobs, plans and deliveries are unchanged. An earlier release refuses a version 2 job with `E_PLAN`.
 
 ## Job
 
@@ -70,6 +70,22 @@ One document with a map at its root. Duplicate keys, anchors, aliases, tags and 
 | `bundle-check JOB` | Verify the job, its files, the policy and the input header. Prints `features: ["preview"]` |
 | `bundle-preview JOB ROWS` | Print up to 20 candidates and rejects, marked `"evaluation":"sample"`. It says nothing about duplicates, coverage or changes |
 | `bundle JOB` | Refuse with `E_UNSUPPORTED` |
+| `bundle JOB --development` | Read the whole input and write a held delivery, or resume it. A version 1 job does not take this option |
+| `bundle-status DIR` | As in contract 1.0 |
+
+## Development delivery
+
+It exists to build and test readers of contract 2.0 before the processing rules do. It is not a result of processing a period: it has no quality rules, deduplication, comparison or write plan.
+
+- `quality.json` is always `{"status":"hold","reasons":["RULES_NOT_IMPLEMENTED"],"coverage","counts"}`.
+- The only streams are `candidates` and `rejected`, with the records of contract 1.0 except that `keys` holds the derived names of the policy. There is no `ready` stream, so there is nothing for a consumer to apply.
+- `summary.json` holds `run_id`, `mode`, `counts` and `streams`. `streams` names both streams even when one has no parts.
+- `parts.jsonl`, the part paths, checksums, limits, durability, resume and exit codes are those of contract 1.0: exit 3 means rows were rejected.
+- `manifest.json` holds `contract_version` `2.0`, `producer`, the identity, `mode`, `rules_version`, `baseline_id`, `baseline_revision`, `decisions_revision`, the digests of job, input, policy, baseline and decisions, `references` with `table`, `revision` and `sha256`, `completion` and the three index files.
+
+A reader rejects another major version, a `completion` other than `complete` and a delivery whose `summary.json` does not name both streams. The baseline, decision and reference files are fingerprinted and not yet read. [The examples](../examples/store-processing) are one populated, one with rejected rows and one empty delivery.
+
+## Refusals
 
 A refused policy exits 2 and prints a code with the place in the policy, never a value from it or from the input.
 
@@ -81,4 +97,4 @@ A refused policy exits 2 and prints a code with the place in the policy, never a
 | `E_POLICY_UNSUPPORTED`, `E_POLICY_VERSION` | A section or version that this executable does not implement |
 | `E_POLICY_LIMIT` | Too many entries or steps |
 
-[The tests](../tests/delivery_policy_test.py) hold the policy above and each refusal.
+[The policy tests](../tests/delivery_policy_test.py) hold the policy above and each refusal, and [the delivery tests](../tests/policy_delivery_test.py) read a development delivery.

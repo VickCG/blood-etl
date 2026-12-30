@@ -1,6 +1,8 @@
-"""Synthetic attempts for job version 2 and its YAML processing policy."""
-from delivery_data import COLUMNS, Attempt, csv_bytes, sha256
+"""Synthetic version 2 attempts and a reader of their deliveries, independent of the engine."""
+from delivery_data import (COLUMNS, MAX_METADATA_BYTES, Attempt, check_listed_only,
+                           checked_bytes, csv_bytes, parse, read_lines, read_streams, sha256)
 
+MANDATORY_STREAMS = ["candidates", "rejected"]
 SEARCH_STEPS = "[trim, nfc_latin, lower, collapse_whitespace]"
 
 POLICY = """\
@@ -50,3 +52,53 @@ def build_policy_attempt(root, name, rows=(), **options):
     attempt.write_job(job)
     attempt.job = job
     return attempt
+
+
+def check_policy_identity(attempt, manifest):
+    job = attempt.job
+    assert manifest["contract_version"].split(".")[0] == "2", "unknown contract major"
+    assert manifest["completion"] == "complete"
+    assert manifest["job_sha256"] == sha256(attempt.job_path.read_bytes())
+    assert manifest["input_sha256"] == job["input"]["sha256"]
+    assert manifest["policy_sha256"] == job["policy"]["sha256"]
+    for name in ("baseline", "decisions"):
+        bound = job[name]
+        assert manifest[f"{name}_sha256"] == (bound and bound["sha256"]), name
+        assert manifest[f"{name}_revision"] == (bound and bound["revision"]), name
+    expected = [{key: item[key] for key in ("table", "revision", "sha256")}
+                for item in job["references"]]
+    assert manifest["references"] == expected
+
+
+def check_stream_totals(entries, summary):
+    totals = {entry["stream"]: entry for entry in summary["streams"]}
+    assert list(totals) == MANDATORY_STREAMS, ("mandatory streams differ", list(totals))
+    for name, total in totals.items():
+        listed = [entry for entry in entries if entry["stream"] == name]
+        found = (len(listed), sum(entry["rows"] for entry in listed))
+        assert (total["parts"], total["rows"]) == found, (name, total)
+    assert all(entry["stream"] in totals for entry in entries), "an undeclared stream"
+
+
+def read_policy_bundle(attempt):
+    root = attempt.directory / "delivery"
+    manifest_bytes = (root / "manifest.json").read_bytes()
+    assert len(manifest_bytes) <= MAX_METADATA_BYTES
+    manifest = parse(manifest_bytes)
+    check_policy_identity(attempt, manifest)
+
+    files = manifest["files"]
+    index = checked_bytes(root, files["parts"])
+    entries = read_lines(index) if index else []
+    quality = parse(checked_bytes(root, files["quality"]))
+    summary = parse(checked_bytes(root, files["summary"]))
+    check_stream_totals(entries, summary)
+    streams = read_streams(root, entries)
+    check_listed_only(root, entries)
+
+    counts = summary["counts"]
+    assert counts["input"] == counts["valid"] + counts["rejected"] + counts["filtered"]
+    assert len(streams["candidates"]) == counts["valid"]
+    assert len(streams["rejected"]) == counts["rejected"]
+    assert quality["status"] == "hold" and "RULES_NOT_IMPLEMENTED" in quality["reasons"]
+    return dict(manifest=manifest, quality=quality, summary=summary, streams=streams)

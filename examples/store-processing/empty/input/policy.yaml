@@ -1,0 +1,15 @@
+policy_version: 1
+rules_version: store-pilot-2
+format: csv
+extra_columns: reject
+columns:
+  sourceRecordId: store_code
+  countryCode: country
+  name: store_name
+  address: address
+  latitude: lat
+  longitude: lng
+derive:
+  - {from: name, into: name_key, steps: [trim, nfc_latin, lower, collapse_whitespace]}
+  - {from: address, into: address_key, steps: [trim, nfc_latin, lower, collapse_whitespace]}
+  - {from: address_key, into: search_address, steps: [fold_accents]}

@@ -46,6 +46,8 @@ def baseline_bytes(entries):
 
 
 class Attempt:
+    flags = ()
+
     def __init__(self, root, name):
         self.directory = Path(root) / name
         self.job_path = self.directory / "job.json"
@@ -87,7 +89,7 @@ def run_engine(binary, *arguments, prefix=()):
 
 
 def publish(binary, attempt, code=0):
-    process = run_engine(binary, "bundle", attempt.job_path)
+    process = run_engine(binary, "bundle", attempt.job_path, *attempt.flags)
     assert process.returncode == code, (process.returncode, process.stdout, process.stderr)
     return json.loads(process.stdout)
 

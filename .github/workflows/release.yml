@@ -117,6 +117,7 @@ jobs:
       - run: python3 tests/delivery_golden_test.py ./blood-etl
       - run: python3 tests/delivery_periods_test.py ./blood-etl
       - run: python3 tests/delivery_policy_test.py ./blood-etl
+      - run: python3 tests/policy_delivery_test.py ./blood-etl
       - run: python3 tests/delivery_recovery_test.py ./blood-etl
       - run: python3 tests/network_filter_test.py ./blood-etl
       - name: Resume jobs that the previous release started

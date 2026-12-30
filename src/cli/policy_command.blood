@@ -48,10 +48,20 @@ fn load_policy_request(path: str)
     PolicyRequest { job: job, policy: policy }
 }
 
+fn publish_development_delivery(request: PolicyRequest)
+    -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    run_policy_delivery(request)?
+    let result = verify_policy_delivery(request.job)?
+    print_result(std.json.encode(result))?
+    if result.counts.rejected > 0 { EXIT_REJECTS } else { 0 }
+}
+
 fn dispatch_policy(arguments: Vec<str>)
-    -> u8 needs { std.sys.Fs, std.sys.Stdio }
+    -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock }
     fails {
-        InvalidPlan, std.sys.IoError, std.Malformed, Conflict, DeliveryRefused, PolicyRefused
+        InvalidPlan, std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused,
+        PolicyRefused
     } {
     let command = arguments[0].clone()
     let request = load_policy_request(arguments[1])?
@@ -63,6 +73,9 @@ fn dispatch_policy(arguments: Vec<str>)
         let limit = preview_limit(arguments[2])?
         print_result(preview_policy_request(request, limit)?)?
         return 0
+    }
+    if arguments.len() == 3 && arguments[2] == DEVELOPMENT_FLAG {
+        return publish_development_delivery(request)?
     }
     fail DeliveryRefused { code: "E_UNSUPPORTED" }
 }

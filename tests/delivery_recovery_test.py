@@ -10,6 +10,7 @@ from pathlib import Path
 
 from delivery_data import (build_attempt, csv_bytes, delivery_files, publish, read_bundle,
                            run_engine, store)
+from policy_data import build_policy_attempt, read_policy_bundle
 
 BINARY = Path(sys.argv[1]).resolve()
 ROWS = 3200
@@ -33,7 +34,16 @@ def build(root):
     previous = [(f"old-{number}", dict(sourceRecordId=f"{number:05}", countryCode="VN",
                                        name="Old", address=f"{number} Long Street"))
                 for number in range(0, ROWS * 2, 3)]
-    return build_attempt(root, "recovery", csv_bytes(source_rows()), baseline=previous)
+    attempt = build_attempt(root, "recovery", csv_bytes(source_rows()), baseline=previous)
+    attempt.read = read_bundle
+    return attempt
+
+
+def build_processing(root):
+    attempt = build_policy_attempt(root, "processing", source_rows())
+    attempt.flags = ("--development",)
+    attempt.read = read_policy_bundle
+    return attempt
 
 
 def reset(attempt):
@@ -46,7 +56,7 @@ def interrupted(attempt, point):
     with tempfile.NamedTemporaryFile() as trace:
         prefix = ["strace", "-f", "-qq", "-o", trace.name, "-e", f"trace={syscall}",
                   "-e", f"inject={syscall}:{fault}:when={occurrence}"]
-        process = run_engine(BINARY, "bundle", attempt.job_path, prefix=prefix)
+        process = run_engine(BINARY, "bundle", attempt.job_path, *attempt.flags, prefix=prefix)
         log = Path(trace.name).read_bytes()
     injected = b"(INJECTED)" in log or b"killed by SIGKILL" in log
     return process, injected
@@ -55,7 +65,7 @@ def interrupted(attempt, point):
 def check_visible(attempt, expected):
     if not (attempt.directory / "delivery" / "manifest.json").exists():
         return
-    read_bundle(attempt)
+    attempt.read(attempt)
     assert delivery_files(attempt) == expected, "an eligible bundle differs from the reference"
 
 
@@ -83,6 +93,17 @@ def sweep(attempt, expected, context):
         is_sparse = occurrence >= SPARSE_AFTER.get(syscall, MOST_CALLS)
         occurrence += SPARSE_STEP if is_sparse else 1
     raise AssertionError((context, "sweep did not reach the end of the run"))
+
+
+def sweep_contract(attempt):
+    publish(BINARY, attempt, code=3)
+    expected = delivery_files(attempt)
+    parts = attempt.read(attempt)["summary"]["streams"]
+    assert parts[0]["parts"] >= 2, ("input too small to resume between parts", parts)
+    counts = {" ".join(context): sweep(attempt, expected, context) for context in FAULTS}
+    assert sum(counts.values()) > 20, counts
+    print("interruptions", attempt.directory.name, counts, flush=True)
+    return expected
 
 
 def check_stale_temporary(attempt, expected):
@@ -115,15 +136,8 @@ def check_stale_temporary(attempt, expected):
 def main():
     with tempfile.TemporaryDirectory() as directory:
         attempt = build(Path(directory))
-        publish(BINARY, attempt, code=3)
-        expected = delivery_files(attempt)
-        parts = read_bundle(attempt)["summary"]["streams"]
-        assert parts[0]["parts"] >= 2, ("input too small to resume between parts", parts)
-        counts = {" ".join(context): sweep(attempt, expected, context) for context in FAULTS}
-        check_stale_temporary(attempt, expected)
-        total = sum(counts.values())
-        assert total > 20, counts
-        print("interruptions", counts, flush=True)
+        check_stale_temporary(attempt, sweep_contract(attempt))
+        sweep_contract(build_processing(Path(directory)))
     print("PASS: every interrupted delivery resumed to the uninterrupted bundle")
 
 
