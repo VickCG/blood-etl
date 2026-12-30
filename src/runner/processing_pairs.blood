@@ -44,7 +44,7 @@ fn report_oversized(mut run: Processing, mut state: BlockState, block: str)
 
 fn push_pairs(mut pairs: Sorter, state: BlockState, left: BlockMember)
     needs { std.sys.Fs } fails { std.sys.IoError } {
-    let recovered = std.text.starts_with(state.key, ANCHOR_BLOCK_PREFIX)
+    let recovered = std.text.starts_with(left.block, ANCHOR_BLOCK_PREFIX)
     let position: u64 = if recovered { 1 } else { 0 }
     for index in 0..state.rights.len() {
         let right = state.rights[index].clone()
