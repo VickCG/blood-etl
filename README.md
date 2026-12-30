@@ -1,50 +1,32 @@
 # Blood ETL
 
-**Stream large files into JSONL, SQLite or PostgreSQL. If an import stops, run the same command to resume.**
+<img src="docs/images/hero.svg" alt="Stop renting your ETL. One binary, a small server, open source. 20 million rows in 37 seconds on one CPU, 4.88 MiB peak memory, resume by running the same command again." width="100%">
+
+**Move large files into JSONL, SQLite or PostgreSQL with one small executable. Describe the import in YAML. If it stops, run the same command to resume.**
 
 [![CI](https://github.com/VickCG/blood-etl/actions/workflows/ci.yml/badge.svg)](https://github.com/VickCG/blood-etl/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/VickCG/blood-etl?include_prereleases)](https://github.com/VickCG/blood-etl/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-Describe the import in YAML and run it from your terminal, a scheduled job or a backend worker. Blood ETL reads CSV and JSONL in bounded batches, converts values, filters rows and records rejected rows separately. File pipelines and SQLite run from one Linux executable.
+[Install](#install) · [First pipeline](#first-pipeline) · [How it works](#how-blood-etl-works) · [Benchmarks](#performance) · [Recovery](#checkpoints-and-recovery) · [Docs](#documentation)
 
-[Architecture](#how-blood-etl-works) · [Install](#install) · [Try a pipeline](#first-pipeline) · [See the orders example](#from-orders-to-paid-sales) · [Benchmarks](#performance) · [Recovery](#checkpoints-and-recovery)
+## Why Blood ETL
 
-| What we tested | Result |
-| --- | --- |
-| [Convert 4 GB of CSV to 5.62 GB of JSONL](#performance) | **20 million rows in 37.42 s** with **4.88 MiB peak RSS** on a one-CPU quota |
-| [Select 3 of 100 CSV columns and filter rows](#performance) | **0.57 s** vs **2.68 s** for DuckDB 1.4.3 on 142 MB of warm-cache input |
-| [Interrupt a 2 GiB JSONL pipeline 30 times](docs/recovery.md#release-v010-alpha1) | **Byte-for-byte identical output** to the uninterrupted run |
-
-The CSV measurements use a development build. The recovery test used alpha.1. [Alpha.2 results](#alpha-2-benchmarks) cover the downloadable release.
+- **One executable.** File pipelines and SQLite need no server, no runtime and no compiler.
+- **Small memory.** [20 million rows in 37.42 s](#performance) with 4.88 MiB peak RSS on a one-CPU quota.
+- **Restarts are safe.** A 2 GiB pipeline [interrupted 30 times](docs/recovery.md#release-v010-alpha1) produced byte-for-byte identical output.
+- **Bad rows do not stop the job.** Typed pipelines write them to reject files with a row number and error code, without their content.
+- **Fast on CSV.** [Faster than DuckDB 1.4.3](#performance) on three of five measured workloads, by up to 4.7×.
+- **Check before you load.** [File delivery](docs/file-exchange.md) reports quality, duplicates and changes for store records, with no network access. Experimental, in the development build.
 
 > [!NOTE]
-> Blood ETL is in alpha. Keep your source data and back up checkpoints before upgrading. Plan and checkpoint formats may change.
+> Blood ETL is in alpha. Keep your source data and back up checkpoints before upgrading. Plan and checkpoint formats may change. The speed figures come from a development build and the recovery test from alpha.1. [Alpha.2 results](#alpha-2-benchmarks) cover the downloadable release.
 
-## How Blood ETL works
+## See it in 40 seconds
 
-A YAML plan defines which fields to keep, how to convert them and where to send each record.
+<img src="docs/images/demo.gif" alt="Silent tour of Blood ETL: file and database sources flow into one executable, data is checked before loading, 20 million rows run with 4.88 MiB peak memory, and three CSV jobs are compared with DuckDB." width="100%">
 
-```mermaid
-flowchart TB
-    sources["DATA SOURCES<br/>PDF · CSV · JSON · JSONL · Images · DOCX"]
-    sources -->|Prepared CSV or JSONL records| engine
-    engine["BLOOD ETL<br/>Extract · Validate · Transform · Load"]
-    engine --> files["FILES<br/>CSV · JSONL · Parquet"]
-    engine --> db["DATABASES<br/>PostgreSQL · SQLite"]
-    engine -.-> reliability["RELIABILITY<br/>Checkpoints · Recovery · Rejects"]
-
-    classDef input fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
-    classDef primary fill:#991b1b,stroke:#7f1d1d,color:#ffffff
-    classDef target fill:#ecfdf5,stroke:#047857,color:#064e3b
-    classDef support fill:#f8fafc,stroke:#64748b,color:#334155
-    class sources input
-    class engine primary
-    class files,db target
-    class reliability support
-```
-
-**Recovery follows the data.** Blood ETL saves the file position only after the output and rejects are durable. [Database loads](docs/unified-pipeline.md) stage JSONL parts and commit each part separately. [Parquet export](docs/connectors.md) runs as a separate command on JSONL.
+The clip shows the development build. It charts the three workloads where Blood ETL led; [all five measured workloads](#performance) are listed below.
 
 ## Install
 
@@ -63,9 +45,7 @@ cd "$name"
 
 ## First pipeline
 
-Try the example included in the alpha.2 archive. The [stores plan](examples/typed-stores/plan.yaml) reads two stores, drops the inactive one, cleans the name and converts text into a number and a boolean.
-
-From the unpacked directory, run the following commands.
+The archive includes a [stores example](examples/typed-stores/plan.yaml). Run it from the unpacked directory.
 
 ```sh
 cd examples/typed-stores
@@ -75,7 +55,27 @@ mkdir out
 cat out/part-0.jsonl
 ```
 
-The [input CSV](examples/typed-stores/stores.csv) has two rows.
+The [plan](examples/typed-stores/plan.yaml) keeps three columns, renames `name` to `store`, and gives each column a type. `rules` apply to `columns` in the same order. The last rule keeps only active stores.
+
+```yaml
+plan:
+  version: 2
+  input: stores.csv
+  directory: out
+  format: csv
+  output: jsonl
+  columns:
+    - {field: name, alias: store, trim: true, required: true}
+    - {field: price, alias: price, trim: true, required: true}
+    - {field: active, alias: active, trim: true, required: true}
+header: true
+rules:
+  - {kind: string, casing: upper, fallback: null, equals: null}
+  - {kind: float, casing: keep, fallback: null, equals: null}
+  - {kind: boolean, casing: keep, fallback: null, equals: "true"}
+```
+
+Two rows of [CSV](examples/typed-stores/stores.csv) become one typed JSON record.
 
 ```csv
 active,price,name
@@ -83,46 +83,45 @@ true,1.25, abc
 false,0,xyz
 ```
 
-The output has one typed JSON record.
-
 ```json
 {"store":"ABC","price":1.25,"active":true}
 ```
 
-**Try running it twice.** The first run reports `"rows":2` and `"filtered":1`. Run the same command again to verify the committed output. The file still contains one record.
+**Now run it again.** The first run reports `"rows":2` and `"filtered":1`. The second verifies the committed output, and the file still holds one record.
 
 ```sh
 ../../blood-etl run plan.yaml
 ../../blood-etl inspect out
 ```
 
-## From orders to paid sales
+## How Blood ETL works
 
-Suppose a store sends an [eight-column export](examples/wide-selection/orders.csv). Your reporting job needs paid orders, country codes and exact decimal totals. Customer names, email addresses and free-text notes can stay out of the output.
+<img src="docs/images/data-flow.svg" alt="CSV, JSONL, Word tables and PostgreSQL are built in. PDF, images, JSON and Excel pass through your own extractor, which writes CSV or JSONL. Blood ETL validates, converts, filters, rejects and checkpoints, then writes CSV, JSONL, Parquet, PostgreSQL or SQLite." width="100%">
 
-The [orders plan](examples/wide-selection/plan.yaml) keeps four fields, renames `order_id`, uppercases country codes and filters on `status`. Three input orders become two JSONL records.
+A YAML plan says which fields to keep, how to convert them and where to send each record. Blood ETL reads CSV and JSONL in bounded batches. It saves the file position only after the output and rejects are durable.
 
-```jsonl
-{"order":"1001","country":"NO","total":249.50,"status":"paid"}
-{"order":"1003","country":"VN","total":1000.00,"status":"paid"}
-```
+- **PDFs, images and other documents** need an extraction tool of your choice that writes CSV or JSONL. For JSON arrays, write one object per line.
+- **Word tables and PostgreSQL** have their own [export commands](docs/connectors.md) that write JSONL.
+- **Database loads** [stage JSONL parts](docs/unified-pipeline.md) and commit each part separately.
+- **Parquet** is a [separate command](docs/connectors.md) on JSONL.
 
-Use the [development quickstart](docs/quickstart.md) to preview these records before writing files. Wide CSV selection, preview, progress reporting, monthly refresh and Word table extraction require a [source build](#build-from-source) of this branch.
-
-### Put the import to work
+## What you can do with it
 
 | Job | How Blood ETL handles it |
 | --- | --- |
 | Load an application database | A [version 3 plan](docs/unified-pipeline.md) transforms a file and upserts rows into SQLite or PostgreSQL. Each part commits separately. Earlier parts remain visible if a later part fails. |
-| Handle bad records | [Typed pipelines](docs/typed-pipelines.md) write row numbers and error codes to reject files without copying the original values. Exit code `3` tells a worker the job finished with rejects. |
-| Add another month of data | [Refresh](docs/refresh.md) verifies immutable files and committed output, then transforms only the new files. It still reads the history to check for changes. |
-| Track a long-running export | Capture the JSON summary on stdout. With `--progress`, stderr shows bytes processed and bytes committed so a script can distinguish work in flight from saved progress. |
+| Cut a wide export down | [Select columns](docs/typed-pipelines.md#selecting-columns-from-a-wider-csv), so names, email addresses and free-text notes stay out of the output. The [orders example](examples/wide-selection/plan.yaml) keeps four of eight. |
+| Handle bad records | [Typed pipelines](docs/typed-pipelines.md) write row numbers and error codes to reject files. Exit code `3` tells a worker the job finished with rejects. |
+| Add another month of data | [Refresh](docs/refresh.md) verifies the earlier files and output, then transforms only the new files. |
+| Track a long-running export | The JSON summary is on stdout. With `--progress`, stderr separates bytes processed from bytes committed. |
 
-## Transformations
+Wide CSV selection, preview, progress reporting, monthly refresh and Word table export require a [source build](#build-from-source).
+
+### Transformations
 
 | Transformation | Behaviour |
 | --- | --- |
-| Select and rename | Keep listed fields in order, under new names, from [a wider CSV](docs/typed-pipelines.md#selecting-columns-from-a-wider-csv) too |
+| Select and rename | Keep listed fields in order, under new names |
 | Trim and required | Trim before checking. A required field rejects null and empty values |
 | Casts | `string`, `integer`, `float`, `decimal` and `boolean`. `decimal` keeps every digit, for money |
 | Casing and default | Upper or lower case for strings, a value for a missing JSONL field |
@@ -133,8 +132,6 @@ Null, empty string, zero and a missing field stay distinct. See [typed pipelines
 
 ## Connectors
 
-For document imports, extract fields from PDFs, images or Word documents with an external tool and save the records as CSV or JSONL. For JSON arrays, write one object per line.
-
 | Target or source | Needs on PATH | Commands |
 | --- | --- | --- |
 | CSV and JSONL files | nothing | `run PLAN` |
@@ -143,11 +140,12 @@ For document imports, extract fields from PDFs, images or Word documents with an
 | Parquet | DuckDB CLI (tested with 1.4.3) | `parquet` |
 | Tables in Word `.docx` files, in the development build | nothing, it is built in | `docx-export` |
 
-A [version 3 plan](docs/unified-pipeline.md) runs one CSV or JSONL file into a PostgreSQL or SQLite table with a single `run` command. Limits and recovery are described in [connectors](docs/connectors.md).
+Limits and recovery for each are in [connectors](docs/connectors.md).
 
 ## Commands
 
-The table covers this branch. Commands marked **dev** are newer than alpha.2.
+<details>
+<summary>All commands. Those marked <b>dev</b> are newer than alpha.2.</summary>
 
 | Command | Action |
 | --- | --- |
@@ -167,19 +165,21 @@ The table covers this branch. Commands marked **dev** are newer than alpha.2.
 | `docx-export FILE DIR TABLE` **dev** | [Export a table of a Word document](docs/connectors.md#word-documents) to JSONL |
 | `bundle JOB`, `bundle-check JOB`, `bundle-preview JOB ROWS`, `bundle-status DIR` **dev** | [Publish a verifiable delivery of store records](docs/file-exchange.md) with quality, duplicate and change reports. Files only, no database |
 
+</details>
+
 Exit codes: 0 success, 1 run failure, 2 invalid usage or plan, 3 completed with rejected rows.
 
 A backend or an assistant can drive `bundle` over MCP through the separate [TypeScript adapter](mcp/README.md). The executable does not depend on it.
 
 ## Checkpoints and recovery
 
-**How much work does a restart repeat?** In a [1.5 million-row CSV test](docs/recovery.md#restart-cost-of-a-column-selection), we stopped the process just before the last of seven parts. On restart, Blood ETL verified the six committed parts and reread only **6 MB of the 811.5 MB input**. The amount of work depends on where the job stops and how much output it must verify.
-
 A file pipeline publishes each output part and its rejects durably before it records the input position. After a crash, run the same command again. Resume checks the plan, the source file and the checksum of committed output, and refuses on any mismatch. It never resets or overwrites a directory on its own.
+
+**How much work does a restart repeat?** In a [1.5 million-row CSV test](docs/recovery.md#restart-cost-of-a-column-selection), we stopped the process just before the last of seven parts. On restart, Blood ETL verified the six committed parts and reread only **6 MB of the 811.5 MB input**. The amount of work depends on where the job stops and how much output it must verify.
 
 The alpha.1 build also passed [829 disk-full trials](docs/recovery.md#release-v010-alpha1-1) across eight commands. Each trial checked that committed output survived and that retrying after freeing space produced the expected result.
 
-## Upgrade, back up and roll back
+### Upgrade, back up and roll back
 
 - Finish or discard running jobs before you replace the executable. Checkpoints of one alpha release may not be readable by the next.
 - Back up a job by copying its whole output or `state` directory while no run is using it, together with the plan and the input.
@@ -242,7 +242,18 @@ blood build --release -o blood-etl
 
 ## Documentation
 
-The [engineering guide](docs/engineering.md) describes the design and the [structure rules](.claude/rules/project-structure.md) say where code goes. Notable changes are in the [changelog](CHANGELOG.md). Links to files that the release archive does not contain work [on GitHub](https://github.com/VickCG/blood-etl).
+| Read this | To |
+| --- | --- |
+| [Quickstart](docs/quickstart.md) | Preview output with the development build before writing files |
+| [Typed pipelines](docs/typed-pipelines.md) and [string pipelines](docs/pipelines.md) | Write a plan |
+| [Database loads](docs/unified-pipeline.md) | Load, check and reconcile a table |
+| [Connectors](docs/connectors.md) | Use SQLite, PostgreSQL, Parquet and Word |
+| [File delivery](docs/file-exchange.md) | Verify a delivery before another program loads it |
+| [Refresh](docs/refresh.md) | Add monthly files without rebuilding history |
+| [Recovery](docs/recovery.md) and [benchmarks](docs/benchmarks.md) | See the evidence |
+| [Engineering guide](docs/engineering.md) | Understand the design |
+
+Notable changes are in the [changelog](CHANGELOG.md). Links to files that the release archive does not contain work [on GitHub](https://github.com/VickCG/blood-etl).
 
 ```text
 src/          Blood sources: core, formats, transforms, config, storage, runner, connectors, cli
@@ -258,6 +269,6 @@ site/         Landing page, a separate Blood package
 
 ## Contributing and license
 
-To contribute, start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as described in [SECURITY.md](SECURITY.md).
+To contribute, start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [structure rules](.claude/rules/project-structure.md). Report security problems as described in [SECURITY.md](SECURITY.md).
 
 [Apache License 2.0](LICENSE). Copyright notice: [NOTICE](NOTICE). Licenses of code compiled into the executable: [third-party notices](THIRD-PARTY-NOTICES.md).
