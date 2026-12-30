@@ -200,7 +200,7 @@ A repeated key, another revision, an unknown member or a half of a coordinate pa
 
 ### Decisions
 
-The `decisions` file of the job holds one line per verdict: `id`, `workspaceId`, `sourceId`, `subject`, `fingerprint`, `verdict` (`approve` or `reject`), `policyVersion`, `reasons` and `revoked`. A line of another workspace or source refuses the run with `E_DECISION_SCOPE`, and revoked lines are ignored. A verdict applies only when subject and fingerprint match, so changed evidence opens the case again. Verdicts that disagree leave it open. The engine keeps no decisions: a new run with a new decision file is how a held period moves on.
+The `decisions` file of the job holds one line per verdict: `id`, `workspaceId`, `sourceId`, `subject`, `fingerprint`, `verdict` (`approve` or `reject`), `policyVersion`, `reasons` and `revoked`. A line of another workspace or source refuses the run with `E_DECISION_SCOPE`, and revoked lines are ignored. A verdict applies only when subject and fingerprint match, so changed evidence opens the case again. Verdicts that disagree leave it open. The fingerprint of a key case includes `rules_version`, the one of the period includes the policy digest and the one of a pair includes `matching.address.version`; `policyVersion` is recorded and not compared. The engine keeps no decisions: a new run with a new decision file is how a held period moves on.
 
 | Subject | Fingerprint | Effect |
 | --- | --- | --- |

@@ -183,11 +183,33 @@ def read_processing(attempt):
     return bundle
 
 
+def bound_lines(attempt, name):
+    bound = attempt.job.get(name)
+    if not bound:
+        return []
+    return [parse(line) for line in (attempt.directory / bound["path"]).read_bytes().splitlines()]
+
+
+def check_key_sets(attempt, bundle):
+    """Reconcile prior and current keys from the files, without the summary's counts."""
+    prior = {entry["sourceRecordId"]: entry["listed"]
+             for entry in bound_lines(attempt, "baseline")}
+    current = {line["candidate"]["sourceRecordId"] for line in bundle["streams"]["candidates"]}
+    classes = {key: entry["classification"] for key, entry in changes(bundle).items()}
+    listed = {key for key, is_listed in prior.items() if is_listed}
+    missing = {key for key, value in classes.items() if value == "MISSING"}
+    assert missing == listed - current, missing
+    added = {key for key, value in classes.items() if value == "ADDED"}
+    assert added <= current - listed, ("a returning or new key only", added)
+    assert all(classes[key] == "CONFLICT" for key in current - prior.keys() - added), classes
+
+
 def process(binary, attempt, code=0):
     result = publish(binary, attempt, code=code)
     bundle = read_processing(attempt)
     assert result["quality_status"] == bundle["quality"]["status"]
     assert result["manifest_sha256"] == bundle["manifest_sha256"]
+    check_key_sets(attempt, bundle)
     return bundle
 
 
