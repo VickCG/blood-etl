@@ -3,9 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { digest, ENGINE, type Fields, type Session, Workspace } from './harness.js';
+import { digest, ENGINE, type Fields, PROCESSING_RUN, type Session, Workspace } from './harness.js';
 
-const RUN = { run_id: 'example-populated', attempt_id: 'attempt-01' };
+const RUN = { run_id: PROCESSING_RUN, attempt_id: 'attempt-01' };
 const URI = `blood://runs/${RUN.run_id}/${RUN.attempt_id}`;
 
 async function deliveryOf(directory: string): Promise<Map<string, string>> {

@@ -11,6 +11,7 @@ export const ENGINE = process.env['BLOOD_ETL_BINARY'];
 const PACKAGE = resolve(import.meta.dirname, '..', '..');
 const EXAMPLES = resolve(PACKAGE, '..', 'examples', 'store-delivery');
 const MAIN = join(PACKAGE, 'dist', 'src', 'main.js');
+export const PROCESSING_RUN = 'example-processing';
 const PROCESSING = resolve(PACKAGE, '..', 'examples', 'store-processing', 'populated');
 const RULES = `quality:
   max_decline_percent: 20
@@ -76,6 +77,7 @@ export class Workspace {
     const text = JSON.stringify({
       ...(JSON.parse(example) as Fields),
       directory,
+      run_id: PROCESSING_RUN,
       policy: { path: 'input/policy.yaml', bytes: Buffer.byteLength(policy), sha256: digest(policy) },
       baseline: null,
       decisions: null,
