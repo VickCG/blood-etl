@@ -41,9 +41,29 @@ fn config_scalar(document: yaml.Doc, node: yaml.NodeId) -> str fails { InvalidPl
     if document.is_null(node) { return "null" }
     if document.as_bool(node) is .Some(value) { return std.json.encode(value) }
     if document.as_i64(node) is .Some(value) { return std.json.encode(value) }
-    if document.as_f64(node) is .Some(_) { fail InvalidPlan {} }
+    if document.as_f64(node) is .Some(_) || is_unquoted_integer(document, node) { fail InvalidPlan {} }
     if document.as_str(node) is .Some(value) { return std.json.encode(value) }
     fail InvalidPlan {}
+}
+
+fn is_unquoted_integer(document: yaml.Doc, node: yaml.NodeId) -> bool {
+    if !(document.scalar_style(node) is .Plain) { return false }
+    let .Some(text) = document.as_str(node) else { return false }
+    is_integer_literal(text)
+}
+
+fn is_integer_literal(text: str) -> bool {
+    let bytes: [u8] = text
+    let has_prefix = bytes.len() > 2 && bytes[0] == '0' && (bytes[1] == 'x' || bytes[1] == 'o')
+    let has_sign = bytes.len() > 1 && (bytes[0] == '+' || bytes[0] == '-')
+    let radix: u8 = if !has_prefix { 10 } else if bytes[1] == 'x' { 16 } else { 8 }
+    let start: u64 = if has_prefix { 2 } else if has_sign { 1 } else { 0 }
+
+    for index in start..bytes.len() {
+        let .Some(digit) = std.enc.hex_nibble(bytes[index]) else { return false }
+        if digit >= radix { return false }
+    }
+    bytes.len() > start
 }
 
 fn emit_config(document: yaml.Doc, node: yaml.NodeId, mut output: std.bytes.Bytes)
@@ -71,4 +91,13 @@ fn emit_config(document: yaml.Doc, node: yaml.NodeId, mut output: std.bytes.Byte
 
 fn config_separator(is_map: bool, position: u64) -> str {
     if is_map && position % 2 == 1 { ":" } else { "," }
+}
+
+test "an integer too wide for i64 is refused and never read as text" {
+    assert (yaml_plan("limit: 9223372036854775808") ?? "refused") == "refused"
+    assert (yaml_plan("limit: -9223372036854775809") ?? "refused") == "refused"
+    assert (yaml_plan("limit: 99999999999999999999") ?? "refused") == "refused"
+    assert (yaml_plan("limit: 0xFFFFFFFFFFFFFFFFF") ?? "refused") == "refused"
+    assert yaml_plan("limit: 9223372036854775807")? == r#"{"limit":9223372036854775807}"#
+    assert yaml_plan("limit: '99999999999999999999'")? == r#"{"limit":"99999999999999999999"}"#
 }

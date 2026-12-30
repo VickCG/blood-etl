@@ -111,10 +111,14 @@ fn legacy_command(source: str, directory: str) -> u8 needs { std.sys.Stdio, std.
     }
 }
 
-pub fn main() -> u8 needs { PostgresAccess, std.sys.Process } {
+pub fn main() -> u8 needs { HostAccess, std.sys.Process } {
     let arguments = std.os.args()
     let is_transfer = arguments.len() >= 3 || (arguments.len() == 2 && arguments[0] == "pg-schema")
-    if is_transfer && is_connector(arguments[0]) { return run_connector(arguments) }
+    if is_transfer && is_connector(arguments[0]) {
+        provide { crypto.Unaudited, tls.Unaudited } {
+            return run_connector(arguments)
+        }
+    }
     if arguments.len() >= 2 && is_delivery_command(arguments[0]) {
         provide { NetworkFilter } {
             return run_delivery_command(arguments)
@@ -124,7 +128,7 @@ pub fn main() -> u8 needs { PostgresAccess, std.sys.Process } {
         && (arguments[0] == "run" || arguments[0] == "refresh")
     if arguments.len() == 2 || wants_progress {
         let meter = new_meter(wants_progress)
-        provide { std.tasks.PoolTasks } {
+        provide { std.tasks.PoolTasks, crypto.Unaudited, tls.Unaudited } {
             return configured_command(arguments[0], arguments[1], meter)
         }
     }

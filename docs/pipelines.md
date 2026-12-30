@@ -1,6 +1,6 @@
 # Configured CSV and JSONL pipelines
 
-Use Linux x86-64 with Blood 0.0.25. From the repository root:
+Use Linux x86-64 with Blood 0.0.28. From the repository root:
 
 ```sh
 work=$(mktemp -d)

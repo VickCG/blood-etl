@@ -1,7 +1,7 @@
 Package {
     name: "etl"
     entry: "etl.main"
-    toolchain: "0.0.25"
+    toolchain: "0.0.28"
     ffi: .Some {
         value: Ffi {
             symbols: ["blood_etl_deny_network"]
@@ -11,13 +11,14 @@ Package {
     deps: [
         Dep { name: "csv", source: .Blood, caps: [] }
         Dep { name: "yaml", source: .Blood, caps: [] }
-        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "xml", source: .Blood, caps: [] }
         Dep { name: "zip", source: .Blood, caps: [] }
         Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "crypto", source: .Blood, caps: [] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]
     grants: [
-        Grant { via: ["pg", "tls"], caps: [.Fs] }
-        Grant { via: ["pg", "tls.io"], caps: [.Fs, .Net] }
+        Grant { source: .Blood, via: ["pg", "tls.io"], caps: [.Fs, .Net] }
     ]
 }

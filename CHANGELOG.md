@@ -21,6 +21,7 @@ Notable changes to this project.
 
 ### Changed
 
+- blood-etl is built with Blood 0.0.28, and its CSV, YAML, SQLite, XML, ZIP and PostgreSQL packages come from that release. Building from source needs that version.
 - A failed pipeline prints a `hint:` line after its error code. Exit codes and the first line are unchanged.
 - PostgreSQL commands use a built-in client from Blood's `pg` package instead of `psql`. Blood describes its TLS and cryptography as pre-alpha and unaudited. TLS now checks the certificate and host name, MD5 passwords and IPv6 are not supported and connection URIs and service files are not read. See [PostgreSQL](docs/connectors.md#postgresql).
 - A failed PostgreSQL command prints the SQLSTATE and the table, column or constraint.

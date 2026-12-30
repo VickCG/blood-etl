@@ -37,7 +37,7 @@ fn preflight_postgres(job: Job)
     fail ConnectorFailure {}
 }
 
-fn query_text(mut conn: pg.Conn, query: str) -> Result<str, pg.Error> needs { std.sys.Net, std.sys.Poll } {
+fn query_text(mut conn: pg.Conn, query: str) -> Result<str, pg.Error> needs { std.sys.Net, std.sys.Poll, tls.Tls } {
     try {
         .Ok(first_value(conn.simple_query(query)?)?)
     } catch {

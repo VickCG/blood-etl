@@ -19,7 +19,7 @@ fn load_postgres_columns(input: PartInput, table: str) -> Transfer
 }
 
 fn upsert_columns(mut conn: pg.Conn, path: str, load: PostgresUpsert)
-    -> Result<bool, pg.Error> needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    -> Result<bool, pg.Error> needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio, tls.Tls } {
     try {
         .Ok(conn.tx({ mut session =>
             copy_into_stage(mut session, path)?
@@ -35,7 +35,7 @@ fn upsert_columns(mut conn: pg.Conn, path: str, load: PostgresUpsert)
 }
 
 fn check_stored_types(mut conn: pg.Conn, table: str)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { pg.Error, ConnectorFailure } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Stdio, tls.Tls } fails { pg.Error, ConnectorFailure } {
     let found = conn.simple_query(mismatch_query(table))?
     if found.len() == 0 || found[0].rows.len() == 0 { return }
     std.sys.Stdio.eprintln("E_TYPE_MISMATCH: table=$table ${mismatched_column(found[0])}")

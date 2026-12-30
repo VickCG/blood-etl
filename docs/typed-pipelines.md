@@ -1,6 +1,6 @@
 # Typed pipelines (experimental)
 
-Run the following from the repository root on Linux with Blood 0.0.25. The executable reads JSON and YAML plans and runs without Python. The typed integration tests require Python 3.
+Run the following from the repository root on Linux with Blood 0.0.28. The executable reads JSON and YAML plans and runs without Python. The typed integration tests require Python 3.
 
 ```sh
 work=$(mktemp -d)

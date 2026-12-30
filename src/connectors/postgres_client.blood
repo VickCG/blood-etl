@@ -3,10 +3,12 @@ namespace etl
 const MAX_CONNECTION_RETRIES: u64 = 3
 const INITIAL_BACKOFF_NS: i64 = 250_000_000
 
-bundle PostgresAccess = {
+bundle HostAccess = {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Net.Live, std.sys.Dns.Live,
     std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, std.os.Libc
 }
+
+bundle PostgresAccess = { HostAccess, crypto.Crypto, tls.Tls }
 
 enum ServerAttempt<T> {
     Done(T)
@@ -34,7 +36,7 @@ fn with_postgres<T>(work: (mut pg.Conn) -> Result<T, pg.Error>) -> T
 
 fn attempt_postgres<T>(config: pg.Config, work: (mut pg.Conn) -> Result<T, pg.Error>) -> ServerAttempt<T>
     needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random,
-        std.sys.TlsRoots, std.sys.Stdio, std.os.Libc } {
+        std.sys.TlsRoots, std.sys.Stdio, std.os.Libc, crypto.Crypto, tls.Tls } {
     try {
         let conn = open_connection(config)?
         defer pg.Conn.close(move conn)
@@ -88,7 +90,7 @@ fn describe_refusal(refusal: pg.ServerError) -> str {
 
 fn open_connection(config: pg.Config) -> pg.Conn
     needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random,
-        std.sys.TlsRoots, std.os.Libc }
+        std.sys.TlsRoots, std.os.Libc, crypto.Crypto, tls.Tls }
     fails { pg.Error } {
     if !std.text.starts_with(config.host, "/") { return pg.connect(config)? }
     let socket = dial_socket_file("${config.host}/.s.PGSQL.${config.port}")?

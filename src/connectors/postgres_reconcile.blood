@@ -25,7 +25,7 @@ fn reconcile_postgres(path: str, table: str) -> Reconciliation
 }
 
 fn compare_part(mut conn: pg.Conn, comparison: PostgresComparison)
-    -> Result<str, pg.Error> needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    -> Result<str, pg.Error> needs { std.sys.Fs, std.sys.Net, std.sys.Poll, tls.Tls } {
     try {
         .Ok(conn.tx({ mut session =>
             copy_into_stage(mut session, comparison.path)?
