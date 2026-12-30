@@ -1,0 +1,197 @@
+namespace etl
+
+const RESOLVE_HIERARCHY: str = "resolve_hierarchy"
+
+fn optional_member(node: std.json.DocNode, key: str) -> bool {
+    node.get(key) is .Some(_)
+}
+
+fn canonical_word(names: PlaceNames, value: str, path: str) -> str fails { PolicyRefused } {
+    let is_sized = value != "" && std.text.len(value) <= MAX_PREFIX_BYTES
+    if !is_sized || canonicalize_name(names, value) != value {
+        fail refuse_policy("E_POLICY_VALUE", path)
+    }
+    value.clone()
+}
+
+fn level_named(name: str, path: str) -> DivisionLevel fails { PolicyRefused } {
+    match name {
+        "city" => .City,
+        "district" => .District,
+        "ward" => .Ward,
+        _ => { fail refuse_policy("E_POLICY_VALUE", path) }
+    }
+}
+
+fn parse_unit_type(names: PlaceNames, node: std.json.DocNode, path: str)
+    -> UnitType fails { PolicyRefused } {
+    require_allowed_keys(node, ["prefix", "level", "kind"], path)?
+    let prefix = policy_text(node, "prefix", "$path.prefix")?
+    let level = level_named(policy_text(node, "level", "$path.level")?, "$path.level")?
+    let kind = policy_text(node, "kind", "$path.kind")?
+    if !is_identifier(kind) { fail refuse_policy("E_POLICY_VALUE", "$path.kind") }
+    UnitType { prefix: canonical_word(names, prefix, "$path.prefix")?, level: level, kind: kind }
+}
+
+fn parse_unit_types(names: PlaceNames, root: std.json.DocNode, path: str)
+    -> Vec<UnitType> fails { PolicyRefused } {
+    let node = policy_member(root, "unit_types", "$path.unit_types")?
+    require_list(node, MAX_UNIT_TYPES, "$path.unit_types")?
+    if node.len() == 0 { fail refuse_policy("E_POLICY_REQUIRED", "$path.unit_types") }
+    let unit_types: Vec<UnitType> = []
+    let seen: Map<str, bool> = std.Map.new()
+    for index in 0..node.len() {
+        let item_path = "$path.unit_types[$index]"
+        let .Some(item) = node.at(index) else { fail refuse_policy("E_POLICY_TYPE", item_path) }
+        let unit = parse_unit_type(names, item, item_path)?
+        let key = "${level_rank(unit.level)}|${unit.prefix}"
+        if seen.contains_str(key) { fail refuse_policy("E_POLICY_CONFLICT", item_path) }
+        seen.put(key, true)
+        unit_types.push(unit)
+    }
+    unit_types
+}
+
+fn list_text(node: std.json.DocNode, index: u64, path: str) -> str fails { PolicyRefused } {
+    let item_path = "$path[$index]"
+    let .Some(item) = node.at(index) else { fail refuse_policy("E_POLICY_TYPE", item_path) }
+    let .Some(value) = item.as_str() else { fail refuse_policy("E_POLICY_TYPE", item_path) }
+    value.clone()
+}
+
+fn parse_glued_numbers(names: PlaceNames, root: std.json.DocNode, path: str)
+    -> Vec<str> fails { PolicyRefused } {
+    let .Some(node) = root.get("glued_numbers") else { return [] }
+    require_list(node, MAX_GLUED_FORMS, "$path.glued_numbers")?
+    let prefixes: Vec<str> = []
+    for index in 0..node.len() {
+        let value = list_text(node, index, "$path.glued_numbers")?
+        prefixes.push(canonical_word(names, value, "$path.glued_numbers")?)
+    }
+    prefixes
+}
+
+fn parse_glued_name(names: PlaceNames, written: str, value: std.json.DocNode)
+    -> GluedName fails { PolicyRefused } {
+    let .Some(expanded) = value.as_str() else {
+        fail refuse_policy("E_POLICY_TYPE", "lookups.glued_names")
+    }
+    GluedName {
+        written: canonical_word(names, written, "lookups.glued_names")?,
+        expanded: canonical_word(names, expanded, "lookups.glued_names")?
+    }
+}
+
+fn parse_glued_names(names: PlaceNames, root: std.json.DocNode, path: str)
+    -> Vec<GluedName> fails { PolicyRefused } {
+    let .Some(node) = root.get("glued_names") else { return [] }
+    if !node.is_object() { fail refuse_policy("E_POLICY_TYPE", "$path.glued_names") }
+    let glued: Vec<GluedName> = []
+    let fields = node.fields()
+    while fields.next(node) is .Some(field) {
+        if glued.len() >= MAX_GLUED_FORMS { fail refuse_policy("E_POLICY_LIMIT", "$path.glued_names") }
+        glued.push(parse_glued_name(names, field.key_str(), field.value)?)
+    }
+    glued
+}
+
+fn postal_bound(node: std.json.DocNode, index: u64, path: str) -> u64 fails { PolicyRefused } {
+    let .Some(item) = node.at(index) else { fail refuse_policy("E_POLICY_TYPE", path) }
+    let .Some(value) = item.as_u64() else { fail refuse_policy("E_POLICY_TYPE", path) }
+    if value == 0 || value > MAX_POSTAL_DIGITS { fail refuse_policy("E_POLICY_VALUE", path) }
+    value
+}
+
+fn parse_postal_digits(root: std.json.DocNode, path: str) -> (u64, u64) fails { PolicyRefused } {
+    let .Some(node) = root.get("postal_code_digits") else { return (1, 0) }
+    let field_path = "$path.postal_code_digits"
+    require_list(node, 2, field_path)?
+    if node.len() != 2 { fail refuse_policy("E_POLICY_VALUE", field_path) }
+    let least = postal_bound(node, 0, field_path)?
+    let most = postal_bound(node, 1, field_path)?
+    if least > most { fail refuse_policy("E_POLICY_VALUE", field_path) }
+    (least, most)
+}
+
+fn empty_name_rules() -> NameRules {
+    NameRules {
+        unit_types: [], glued_numbers: [], glued_names: [], min_postal_digits: 1,
+        max_postal_digits: 0
+    }
+}
+
+fn parse_name_rules(root: std.json.DocNode, path: str) -> NameRules fails { PolicyRefused } {
+    let names = new_place_names(empty_name_rules())
+    let (least, most) = parse_postal_digits(root, path)?
+    NameRules {
+        unit_types: parse_unit_types(names, root, path)?,
+        glued_numbers: parse_glued_numbers(names, root, path)?,
+        glued_names: parse_glued_names(names, root, path)?,
+        min_postal_digits: least, max_postal_digits: most
+    }
+}
+
+fn require_country_code(value: str, path: str) -> str fails { PolicyRefused } {
+    let is_pair = std.text.len(value) == 2
+    if !is_pair || !std.text.is_ascii_upper(std.text.byte(value, 0))
+        || !std.text.is_ascii_upper(std.text.byte(value, 1)) {
+        fail refuse_policy("E_POLICY_VALUE", path)
+    }
+    value.clone()
+}
+
+fn check_lookup_tables(node: std.json.DocNode, path: str) -> bool fails { PolicyRefused } {
+    let operation = policy_text(node, "operation", "$path.operation")?
+    if operation != RESOLVE_HIERARCHY {
+        fail refuse_policy("E_POLICY_UNKNOWN_SYMBOL", "$path.operation")
+    }
+    if policy_text(node, "table", "$path.table")? != DIVISION_TABLE {
+        fail refuse_policy("E_POLICY_UNKNOWN_SYMBOL", "$path.table")
+    }
+    if !optional_member(node, "aliases") { return false }
+    if policy_text(node, "aliases", "$path.aliases")? != ALIAS_TABLE {
+        fail refuse_policy("E_POLICY_UNKNOWN_SYMBOL", "$path.aliases")
+    }
+    true
+}
+
+fn parse_lookup(node: std.json.DocNode, derived: Map<str, u64>, path: str)
+    -> LookupRules fails { PolicyRefused } {
+    require_allowed_keys(node, [
+        "from", "operation", "table", "aliases", "into", "country", "unit_types",
+        "glued_numbers", "glued_names", "postal_code_digits"
+    ], path)?
+    let uses_aliases = check_lookup_tables(node, path)?
+    let source_name = policy_text(node, "from", "$path.from")?
+    let source = derivation_source(source_name, derived, "$path.from")?
+    let into = policy_text(node, "into", "$path.into")?
+    check_derived_name(into, derived, "$path.into")?
+    let country = policy_text(node, "country", "$path.country")?
+
+    LookupRules {
+        source: source, into: into, uses_aliases: uses_aliases,
+        country: require_country_code(country, "$path.country")?,
+        names: parse_name_rules(node, path)?
+    }
+}
+
+fn derived_positions(derivations: Vec<Derivation>) -> Map<str, u64> {
+    let positions: Map<str, u64> = std.Map.new()
+    for index in 0..derivations.len() { positions.put(derivations[index].name.clone(), index) }
+    positions
+}
+
+fn parse_lookups(root: std.json.DocNode, derivations: Vec<Derivation>)
+    -> Vec<LookupRules> fails { PolicyRefused } {
+    let .Some(node) = root.get("lookups") else { return [] }
+    require_list(node, MAX_POLICY_LOOKUPS, "lookups")?
+    if node.len() == 0 { fail refuse_policy("E_POLICY_REQUIRED", "lookups") }
+    let derived = derived_positions(derivations)
+    let lookups: Vec<LookupRules> = []
+    for index in 0..node.len() {
+        let path = "lookups[$index]"
+        let .Some(item) = node.at(index) else { fail refuse_policy("E_POLICY_TYPE", path) }
+        lookups.push(parse_lookup(item, derived, path)?)
+    }
+    lookups
+}

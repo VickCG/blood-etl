@@ -16,23 +16,26 @@ pub struct IngestSetup {
     pub evidence_prefix: str
     pub mapping: Mapping
     pub keys: KeyRules
+    pub geography: Option<Geography>
 }
 
 fn delivery_setup(job: DeliveryJob, mapping: Mapping) -> IngestSetup {
     IngestSetup {
         directory: job.directory.clone(), evidence_prefix: job.evidence_prefix.clone(),
-        mapping: mapping.clone(), keys: .Standard(mapping.folds_accents)
+        mapping: mapping.clone(), keys: .Standard(mapping.folds_accents), geography: .None
     }
 }
 
-fn new_ingest(setup: IngestSetup, checkpoint: Checkpoint) -> Ingest {
+fn new_ingest(move setup: IngestSetup, checkpoint: Checkpoint) -> Ingest {
     let root = delivery_root(setup.directory)
     let parts = checkpoint.parts.clone()
     let mapping = setup.mapping.clone()
     Ingest {
         directory: setup.directory.clone(), evidence_prefix: setup.evidence_prefix.clone(),
         reader: SourceReader { cursor: new_cursor(0), mapping: mapping, positions: [], width: 0 },
-        builder: new_record_builder(setup.keys),
+        builder: RecordBuilder {
+            normalizer: new_normalizer(), rules: setup.keys.clone(), geography: setup.geography
+        },
         candidates: new_stream_writer(root, "candidates", count_stream_parts(parts, "candidates")),
         rejected: new_stream_writer(root, "rejected", count_stream_parts(parts, "rejected")),
         checkpoint: checkpoint.clone(), shows_progress: false

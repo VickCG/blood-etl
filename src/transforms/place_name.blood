@@ -1,0 +1,124 @@
+namespace etl
+
+const RANGE_WIDTH: u64 = 2
+const SPACE_CODE: u32 = 32
+const ZERO_BYTE: u8 = 48
+
+pub struct NameReading {
+    pub level: Option<DivisionLevel>
+    pub kind: str
+    pub name: str
+}
+
+fn load_name_ranges() -> Vec<u32> {
+    table_codes(LETTER_AND_NUMBER_RANGES)
+}
+
+fn is_name_code(ranges: Vec<u32>, code: u32) -> bool {
+    let low: u64 = 0
+    let high = ranges.len() / RANGE_WIDTH
+    while low < high {
+        let middle = (low + high) / 2
+        if ranges[middle * RANGE_WIDTH + 1] < code {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    low < ranges.len() / RANGE_WIDTH && ranges[low * RANGE_WIDTH] <= code
+}
+
+fn keep_name_codes(ranges: Vec<u32>, text: str) -> str {
+    let codes = code_points(text)
+    let kept = ""
+    let is_pending_space = false
+    for index in 0..codes.len() {
+        if !is_name_code(ranges, codes[index]) {
+            is_pending_space = kept != ""
+            continue
+        }
+        if is_pending_space { std.text.push_scalar(mut kept, SPACE_CODE) }
+        is_pending_space = false
+        std.text.push_scalar(mut kept, codes[index])
+    }
+    kept
+}
+
+fn words_of(text: str) -> Vec<str> {
+    let codes = code_points(text)
+    let words: Vec<str> = []
+    let word = ""
+    for index in 0..codes.len() {
+        if !is_script_space(codes[index]) {
+            std.text.push_scalar(mut word, codes[index])
+            continue
+        }
+        if word != "" { words.push(word.clone()) }
+        word = ""
+    }
+    if word != "" { words.push(word) }
+    words
+}
+
+fn join_words(words: Vec<str>, from: u64, to: u64) -> str {
+    let joined = ""
+    for index in from..to {
+        if index > from { std.text.push(mut joined, " ") }
+        std.text.push(mut joined, words[index])
+    }
+    joined
+}
+
+fn is_digits(text: str) -> bool {
+    if text == "" { return false }
+    for index in 0..std.text.len(text) {
+        if !std.text.is_ascii_digit(std.text.byte(text, index)) { return false }
+    }
+    true
+}
+
+fn strip_postal_code(rules: NameRules, name: str) -> str {
+    let words = words_of(name)
+    if words.len() < 2 { return name.clone() }
+    let last = words[words.len() - 1].clone()
+    let length = std.text.len(last)
+    let is_postal = length >= rules.min_postal_digits && length <= rules.max_postal_digits
+    if !is_postal || !is_digits(last) { return name.clone() }
+    join_words(words, 0, words.len() - 1)
+}
+
+fn spread_glued_number(rules: NameRules, name: str) -> str {
+    for index in 0..rules.glued_numbers.len() {
+        let prefix = rules.glued_numbers[index].clone()
+        if !std.text.starts_with(name, prefix) { continue }
+        let number = name[std.text.len(prefix)..std.text.len(name)]
+        if is_digits(number) && std.text.len(number) <= 2 { return "$prefix $number" }
+    }
+    name.clone()
+}
+
+fn expand_glued_name(rules: NameRules, name: str) -> str {
+    for index in 0..rules.glued_names.len() {
+        if rules.glued_names[index].written == name {
+            return rules.glued_names[index].expanded.clone()
+        }
+    }
+    name.clone()
+}
+
+fn strip_leading_zeros(word: str) -> str {
+    let length = std.text.len(word)
+    let at: u64 = 0
+    while at + 1 < length && std.text.byte(word, at) == ZERO_BYTE {
+        if !std.text.is_ascii_digit(std.text.byte(word, at + 1)) { break }
+        at += 1
+    }
+    word[at..length].clone()
+}
+
+fn strip_word_zeros(name: str) -> str {
+    let words = words_of(name)
+    let stripped: Vec<str> = []
+    for index in 0..words.len() { stripped.push(strip_leading_zeros(words[index])) }
+    join_words(stripped, 0, stripped.len())
+}

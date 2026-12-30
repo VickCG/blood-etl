@@ -87,13 +87,6 @@ fn csv_row(line: str, reader: SourceReader) -> SourceRow {
     .Values(values)
 }
 
-fn json_value(node: std.json.DocNode) -> RawValue {
-    if node.is_null() { return .Null }
-    if node.as_str() is .Some(text) { return .Text(text.clone()) }
-    if node.is_number() { return .Numeric(std.text.from_utf8_lossy(node.raw_bytes())) }
-    .Unsupported
-}
-
 fn json_row(line: str, mapping: Mapping) -> SourceRow {
     let parsed: Option<std.json.Doc> = try std.json.Doc.parse(line)
     let .Some(document) = parsed else { return .Broken("E_JSON") }
@@ -106,12 +99,6 @@ fn json_row(line: str, mapping: Mapping) -> SourceRow {
         values.push(json_column(root, mapping.columns[index]))
     }
     .Values(values)
-}
-
-fn json_column(root: std.json.DocNode, source: str) -> RawValue {
-    if source == "" { return .Absent }
-    let .Some(node) = root.get(source) else { return .Absent }
-    json_value(node)
 }
 
 fn find_member_error(root: std.json.DocNode, mapping: Mapping) -> Option<str> {

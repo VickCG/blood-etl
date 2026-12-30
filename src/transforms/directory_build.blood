@@ -1,0 +1,152 @@
+namespace etl
+
+fn new_directory(move names: PlaceNames) -> Directory {
+    Directory {
+        names: names, entries: [], units: [], exact: std.Map.new(), folded: std.Map.new(),
+        reachable: std.Map.new(), hyphenated: std.Map.new()
+    }
+}
+
+fn is_current(row: DivisionRow, level: str) -> bool {
+    !row.is_former && row.level == level
+}
+
+fn is_former(row: DivisionRow, level: str) -> bool {
+    row.is_former && row.level == level
+}
+
+fn add_current_city(mut directory: Directory, row: DivisionRow) {
+    let unit = add_unit(mut directory, DivisionUnit {
+        city: row.code.clone(), province: "", code: row.code.clone(), successors: []
+    })
+    add_name(mut directory, city_scope().key, UnitName { name: row.name.clone(), kind: "", unit: unit })
+}
+
+fn add_current_cities(mut directory: Directory, rows: Vec<DivisionRow>) {
+    for index in 0..rows.len() {
+        if is_current(rows[index], "city") { add_current_city(mut directory, rows[index]) }
+    }
+}
+
+fn add_city_alias(mut directory: Directory, alias: AliasRow) {
+    let unit = add_unit(mut directory, DivisionUnit {
+        city: alias.city_code.clone(), province: "", code: alias.city_code.clone(), successors: []
+    })
+    add_name(mut directory, city_scope().key, UnitName { name: alias.alias.clone(), kind: "", unit: unit })
+}
+
+fn add_city_aliases(mut directory: Directory, aliases: Vec<AliasRow>) {
+    for index in 0..aliases.len() { add_city_alias(mut directory, aliases[index]) }
+}
+
+fn add_former_province(mut directory: Directory, row: DivisionRow) {
+    let unit = add_unit(mut directory, DivisionUnit {
+        city: row.city_code.clone(), province: row.code.clone(), code: row.code.clone(),
+        successors: []
+    })
+    let named = UnitName { name: row.name.clone(), kind: row.kind.clone(), unit: unit }
+    add_name(mut directory, city_scope().key, named)
+    add_aliases(mut directory, city_scope(), AliasedUnit { aliases: row.aliases.clone(), unit: unit })
+}
+
+fn add_former_provinces(mut directory: Directory, rows: Vec<DivisionRow>) {
+    for index in 0..rows.len() {
+        if is_former(rows[index], "province") { add_former_province(mut directory, rows[index]) }
+    }
+}
+
+fn has_spaced_hyphen(name: str) -> bool {
+    let codes = code_points(name)
+    for index in 1..codes.len() {
+        if codes[index] != DASH_CODE || index + 1 >= codes.len() { continue }
+        if is_script_space(codes[index - 1]) && is_script_space(codes[index + 1]) { return true }
+    }
+    false
+}
+
+fn add_current_ward(mut directory: Directory, row: DivisionRow) {
+    let unit = add_unit(mut directory, DivisionUnit {
+        city: row.city_code.clone(), province: "", code: row.code.clone(), successors: []
+    })
+    let scope = ward_scope(row.city_code)
+    add_name(mut directory, scope.key, UnitName { name: row.name.clone(), kind: row.kind.clone(), unit: unit })
+    if !has_spaced_hyphen(row.name) { return }
+    let folded = fold_name(directory.names, canonicalize_name(directory.names, row.name))
+    directory.hyphenated.insert(folded, true)
+}
+
+fn add_current_wards(mut directory: Directory, rows: Vec<DivisionRow>) {
+    for index in 0..rows.len() {
+        if is_current(rows[index], "ward") { add_current_ward(mut directory, rows[index]) }
+    }
+}
+
+fn former_wards_by_district(rows: Vec<DivisionRow>) -> Map<str, Vec<u64>> {
+    let children: Map<str, Vec<u64>> = std.Map.new()
+    for index in 0..rows.len() {
+        if is_former(rows[index], "ward") {
+            append_position(mut children, rows[index].parent_code, index)
+        }
+    }
+    children
+}
+
+fn add_district_name(mut directory: Directory, row: DivisionRow) -> u64 {
+    let unit = add_unit(mut directory, DivisionUnit {
+        city: row.city_code.clone(), province: row.parent_code.clone(), code: row.code.clone(),
+        successors: row.successors.clone()
+    })
+    let named = UnitName { name: row.name.clone(), kind: row.kind.clone(), unit: unit }
+    add_name(mut directory, district_scope().key, named)
+    add_aliases(mut directory, district_scope(), AliasedUnit { aliases: row.aliases.clone(), unit: unit })
+    unit
+}
+
+fn mark_reachable(mut directory: Directory, district: u64, successors: Vec<str>) {
+    for index in 0..successors.len() {
+        directory.reachable.insert("$district|${successors[index]}", true)
+    }
+}
+
+fn add_former_ward(mut directory: Directory, row: DivisionRow, district: u64) {
+    let province = directory.units[district].province.clone()
+    let unit = add_unit(mut directory, DivisionUnit {
+        city: row.city_code.clone(), province: province, code: row.code.clone(),
+        successors: row.successors.clone()
+    })
+    let named = UnitName { name: row.name.clone(), kind: row.kind.clone(), unit: unit }
+    add_name(mut directory, district_ward_scope(district).key, named)
+    add_name(mut directory, former_ward_scope(row.city_code).key, named)
+    mark_reachable(mut directory, district, row.successors)
+}
+
+fn add_district_wards(mut directory: Directory, rows: Vec<DivisionRow>, link: DistrictLink) {
+    for index in 0..link.wards.len() {
+        add_former_ward(mut directory, rows[link.wards[index]], link.unit)
+    }
+}
+
+pub struct DistrictLink {
+    pub unit: u64
+    pub wards: Vec<u64>
+}
+
+fn add_former_districts(mut directory: Directory, rows: Vec<DivisionRow>) {
+    let children = former_wards_by_district(rows)
+    for index in 0..rows.len() {
+        if !is_former(rows[index], "district") { continue }
+        let unit = add_district_name(mut directory, rows[index])
+        let wards = children.lookup(rows[index].code) ?? []
+        add_district_wards(mut directory, rows, DistrictLink { unit: unit, wards: wards })
+    }
+}
+
+fn build_directory(move names: PlaceNames, rows: ReferenceRows) -> Directory {
+    let directory = new_directory(move names)
+    add_current_cities(mut directory, rows.divisions)
+    add_city_aliases(mut directory, rows.aliases)
+    add_former_provinces(mut directory, rows.divisions)
+    add_current_wards(mut directory, rows.divisions)
+    add_former_districts(mut directory, rows.divisions)
+    directory
+}

@@ -1,0 +1,103 @@
+namespace etl
+
+const PROCESSING_CONTRACT_VERSION: str = "2.1"
+const PROCESSING_PRODUCER_BUILD: str = "blood-etl processing 2"
+const READY_STREAM: str = "ready"
+
+@derive(std.Json)
+pub struct ProcessingSummary {
+    pub run_id: str
+    pub mode: str
+    pub counts: IngestCounts
+    pub comparison: Tally
+    pub operations: OperationTotals
+    pub held_keys: u64
+    pub streams: Vec<StreamTotal>
+}
+
+fn processing_streams() -> Vec<str> {
+    ["candidates", "rejected", "duplicates", "changes", "matches", "review", "ready"]
+}
+
+fn release_part(root: str, scratch: str, planned: PartEntry)
+    -> PartEntry needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, DeliveryRefused } {
+    let text = read_bounded_text("$scratch/${planned.path}", MAX_SNAPSHOT_BYTES)?
+    let content = std.bytes.Bytes.new()
+    content.push_str(text)
+    let path = "$READY_STREAM/${part_name(planned.ordinal)}"
+    ensure_durable_directory(root, READY_STREAM)?
+    std.sys.Fs.write_durable("$root/$path", content.view_of(), .Stable)?
+    PartEntry {
+        stream: READY_STREAM.clone(), ordinal: planned.ordinal, path: path, bytes: content.len(),
+        rows: planned.rows, sha256: hex_digest(content.view_of())
+    }
+}
+
+fn release_ready(mut run: Processing, job: PolicyJob)
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, DeliveryRefused } {
+    let root = delivery_root(job.directory)
+    let scratch = run.writers.planned.root.clone()
+    for index in 0..run.writers.planned_entries.len() {
+        let planned = run.writers.planned_entries[index].clone()
+        run.writers.entries.push(release_part(root, scratch, planned)?)
+    }
+}
+
+fn build_processing_summary(run: Processing, inputs: ReportInputs) -> ProcessingSummary {
+    let names = processing_streams()
+    let streams: Vec<StreamTotal> = []
+    for index in 0..names.len() { streams.push(stream_total(run.writers.entries, names[index])) }
+
+    ProcessingSummary {
+        run_id: inputs.job.identity.run_id.clone(), mode: inputs.job.mode.clone(),
+        counts: inputs.counts, comparison: run.tally.clone(),
+        operations: run.totals.operations, held_keys: run.totals.held_keys, streams: streams
+    }
+}
+
+fn publish_processing_manifest(request: PolicyRequest, files: ManifestFiles)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let manifest = build_policy_manifest(request, files)
+    manifest.contract_version = PROCESSING_CONTRACT_VERSION.clone()
+    manifest.producer = Producer { name: "blood-etl", build: PROCESSING_PRODUCER_BUILD.clone() }
+    let root = delivery_root(request.job.directory)
+    let _ = write_metadata(root, "manifest.json", std.json.encode(manifest))?
+}
+
+fn has_written_counts(entries: Vec<PartEntry>, counts: IngestCounts) -> bool {
+    stream_total(entries, "candidates").rows == counts.valid
+        && stream_total(entries, "rejected").rows == counts.rejected
+}
+
+fn check_reconciliation(run: Processing, checkpoint: Checkpoint) fails { DeliveryRefused } {
+    let counts = checkpoint.counts
+    let tally = run.tally.clone()
+    let compared = tally.added + tally.changed + tally.unchanged + tally.conflict
+    let is_balanced = counts.input == counts.valid + counts.rejected + counts.filtered
+    let is_written = has_written_counts(checkpoint.parts, counts)
+    if !is_balanced || !is_written || compared != tally.unique_keys {
+        fail DeliveryRefused { code: "E_STATE" }
+    }
+}
+
+fn publish_processing(request: PolicyRequest, mut run: Processing, checkpoint: Checkpoint)
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, DeliveryRefused } {
+    check_reconciliation(run, checkpoint)?
+    push_all_entries(mut run.writers.entries, checkpoint.parts)
+    let inputs = ReportInputs { job: request.job.clone(), counts: checkpoint.counts }
+    let report = build_processing_report(run, inputs)
+    if report.status == QUALITY_PASS { release_ready(mut run, request.job)? }
+
+    let root = delivery_root(request.job.directory)
+    let quality = write_metadata(root, "quality.json", std.json.encode(report))?
+    let totals = build_processing_summary(run, inputs)
+    let summary = write_metadata(root, "summary.json", std.json.encode(totals))?
+    let parts = write_part_index(root, processing_streams(), run.writers.entries)?
+    let files = ManifestFiles { parts: parts, quality: quality, summary: summary }
+    publish_processing_manifest(request, files)?
+}
+
+fn push_all_entries(mut entries: Vec<PartEntry>, added: Vec<PartEntry>) {
+    for index in 0..added.len() { entries.push(added[index].clone()) }
+}

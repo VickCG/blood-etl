@@ -1,0 +1,92 @@
+namespace etl
+
+const SIDE_LEFT: str = "L"
+const SIDE_RIGHT: str = "R"
+const LEFT_POSITION_OFFSET: u64 = 500_000_000_000
+const REASON_UNKEYED: str = "UNKEYED_STORE"
+const REASON_OVERSIZED: str = "OVERSIZED_BLOCK"
+
+@derive(std.Json)
+pub struct BlockMember {
+    pub side: str
+    pub block: str
+    pub id: str
+    pub reference: str
+    pub name: str
+    pub address: str
+    pub latitude: Option<str>
+    pub longitude: Option<str>
+}
+
+fn block_member(side: str, store: Store, reference: str) -> BlockMember {
+    BlockMember {
+        side: side.clone(), block: "", id: store.source_record_id.clone(),
+        reference: reference.clone(), name: store.name.clone(), address: store.address.clone(),
+        latitude: store.latitude.clone(), longitude: store.longitude.clone()
+    }
+}
+
+fn member_features(matcher: Matcher, member: BlockMember) -> MatchFeatures {
+    describe_store(matcher, StoreText {
+        id: member.id.clone(), name: member.name.clone(), address: member.address.clone(),
+        latitude: member.latitude.clone(), longitude: member.longitude.clone()
+    })
+}
+
+fn coverage_case(context: ProcessingContext, subject: str, reason: str) -> ReviewRecord {
+    let parts: Vec<str> = [CASE_VERSION.clone(), context.rules_version.clone(), subject.clone()]
+    let fingerprint = evidence_fingerprint(parts)
+    ReviewRecord {
+        case_id: review_case_id(subject, fingerprint), kind: CASE_KIND_COVERAGE,
+        subject: subject.clone(), fingerprint: fingerprint, reasons: [reason.clone()],
+        revision: context.decisions_revision, actions: [], blocking: false, refs: [], members: 1
+    }
+}
+
+fn push_coverage_case(mut run: Processing, subject: str, reason: str)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    run.totals.reviews.advisory += 1
+    let record = coverage_case(run.context, subject, reason)
+    push_review(mut run, record)?
+}
+
+fn push_block_member(mut run: Processing, member: BlockMember, block: str)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if block == "" { return }
+    run.block_members += 1
+    let offset = if member.side == SIDE_LEFT { LEFT_POSITION_OFFSET } else { 0 }
+    let keyed = BlockMember {
+        side: member.side.clone(), block: block.clone(), id: member.id.clone(),
+        reference: member.reference.clone(), name: member.name.clone(),
+        address: member.address.clone(), latitude: member.latitude.clone(),
+        longitude: member.longitude.clone()
+    }
+    let line = sort_line(block, offset + run.block_members, std.json.encode(keyed))
+    push_sorted(mut run.blocks, line)?
+}
+
+fn index_member(mut run: Processing, member: BlockMember)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    let .Some(matcher) = run.matcher else { return }
+    let features = member_features(matcher, member)
+    if features.brand_block == "" && features.street_block == "" {
+        run.totals.matching.unkeyed += 1
+        push_coverage_case(mut run, "unkeyed:${member.id}", REASON_UNKEYED)?
+        return
+    }
+    push_block_member(mut run, member, features.brand_block)?
+    push_block_member(mut run, member, features.street_block)?
+}
+
+fn collect_match_member(mut run: Processing, entity: KeyRecord, change: KeyChange)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    if change.classification == CLASS_MISSING {
+        let .Some(prior) = entity.prior else { return }
+        index_member(mut run, block_member(SIDE_LEFT, prior.observed, prior.evidence_ref))?
+        return
+    }
+    if entity.prior is .Some(_) || change.classification != CLASS_ADDED { return }
+    let .Some(current) = entity.current else { return }
+    let listing = current.state.listing.clone()
+    index_member(mut run, block_member(SIDE_RIGHT, listing.store, listing.evidence_ref))?
+}

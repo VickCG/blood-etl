@@ -44,12 +44,15 @@ fn verify_policy_inputs(job: PolicyJob)
     verify_references(job)?
 }
 
-fn policy_setup(request: PolicyRequest) -> IngestSetup {
+fn policy_setup(request: PolicyRequest)
+    -> IngestSetup needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, DeliveryRefused } {
     IngestSetup {
         directory: request.job.directory.clone(),
         evidence_prefix: request.job.evidence_prefix.clone(),
         mapping: request.policy.mapping.clone(),
-        keys: .Derived(request.policy.derivations.clone())
+        keys: .Derived(request.policy.derivations.clone()),
+        geography: load_geography(request)?
     }
 }
 
@@ -58,16 +61,18 @@ fn sample_policy_input(request: PolicyRequest, limit: u64)
     fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
     verify_policy_inputs(request.job)?
     let input_path = "${request.job.directory}/${request.job.input.file.path}"
-    sample_source(input_path, policy_setup(request), limit)?
+    sample_source(input_path, policy_setup(request)?, limit)?
 }
 
 fn check_policy_request(request: PolicyRequest)
     -> PolicyCheck needs { std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, Conflict, DeliveryRefused } {
     let _ = sample_policy_input(request, 0)?
+    let features: Vec<str> = ["preview"]
+    if request.policy.processing is .Some(_) { features.push("bundle") }
     PolicyCheck {
         valid: true, mode: request.job.mode.clone(), input_bytes: request.job.input.bytes,
-        features: ["preview"], contract: POLICY_CONTRACT_VERSION.clone(),
+        features: features, contract: POLICY_CONTRACT_VERSION.clone(),
         rules_version: request.policy.mapping.rules_version.clone()
     }
 }

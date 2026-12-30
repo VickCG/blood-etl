@@ -1,0 +1,108 @@
+namespace etl
+
+pub struct ReferenceUnits {
+    pub positions: Map<str, u64>
+    pub current_wards: Map<str, bool>
+}
+
+fn reference_conflict() -> DeliveryRefused {
+    DeliveryRefused { code: "E_REFERENCE_CONFLICT" }
+}
+
+fn reference_hierarchy() -> DeliveryRefused {
+    DeliveryRefused { code: "E_REFERENCE_HIERARCHY" }
+}
+
+fn unit_key(row: DivisionRow) -> str {
+    let state = if row.is_former { FORMER_STATE } else { CURRENT_STATE }
+    "$state|${row.level}|${row.code}"
+}
+
+fn current_city_key(code: str) -> str { "$CURRENT_STATE|city|$code" }
+
+fn index_units(rows: Vec<DivisionRow>) -> ReferenceUnits fails { DeliveryRefused } {
+    let units = ReferenceUnits { positions: std.Map.new(), current_wards: std.Map.new() }
+    for index in 0..rows.len() {
+        let key = unit_key(rows[index])
+        if units.positions.contains_str(key) { fail reference_conflict() }
+        units.positions.put(key, index)
+        if !rows[index].is_former && rows[index].level == "ward" {
+            units.current_wards.put("${rows[index].city_code}|${rows[index].code}", true)
+        }
+    }
+    units
+}
+
+fn parent_level(level: str) -> str {
+    if level == "ward" { return "district" }
+    "province"
+}
+
+fn check_parent(rows: Vec<DivisionRow>, units: ReferenceUnits, at: u64)
+    fails { DeliveryRefused } {
+    let level = rows[at].level.clone()
+    if level == "province" {
+        if rows[at].parent_code != "" { fail reference_hierarchy() }
+        return
+    }
+    let key = "$FORMER_STATE|${parent_level(level)}|${rows[at].parent_code}"
+    let .Some(position) = units.positions.get_cloned_str(key) else { fail reference_hierarchy() }
+    if rows[position].city_code != rows[at].city_code { fail reference_hierarchy() }
+}
+
+fn check_successors(row: DivisionRow, units: ReferenceUnits) fails { DeliveryRefused } {
+    for index in 0..row.successors.len() {
+        let key = "${row.city_code}|${row.successors[index]}"
+        if !units.current_wards.contains_str(key) { fail reference_hierarchy() }
+    }
+}
+
+fn check_division(rows: Vec<DivisionRow>, units: ReferenceUnits, at: u64)
+    fails { DeliveryRefused } {
+    if !units.positions.contains_str(current_city_key(rows[at].city_code)) {
+        fail reference_hierarchy()
+    }
+    if !rows[at].is_former { return }
+    check_parent(rows, units, at)?
+    check_successors(rows[at], units)?
+}
+
+fn check_divisions(rows: Vec<DivisionRow>) -> ReferenceUnits fails { DeliveryRefused } {
+    let units = index_units(rows)?
+    for index in 0..rows.len() { check_division(rows, units, index)? }
+    units
+}
+
+fn city_names(names: PlaceNames, rows: Vec<DivisionRow>) -> Map<str, str> {
+    let owners: Map<str, str> = std.Map.new()
+    for index in 0..rows.len() {
+        if rows[index].is_former || rows[index].level != "city" { continue }
+        owners.put(canonicalize_name(names, rows[index].name), rows[index].code.clone())
+    }
+    owners
+}
+
+fn check_alias(names: PlaceNames, alias: AliasRow, owners: Map<str, str>)
+    -> str fails { DeliveryRefused } {
+    let canonical = canonicalize_name(names, alias.alias)
+    if canonical == "" { fail reference_schema() }
+    if owners.get_cloned_str(canonical) is .Some(owner) {
+        if owner != alias.city_code { fail reference_conflict() }
+    }
+    canonical
+}
+
+fn check_aliases(names: PlaceNames, rows: ReferenceRows, units: ReferenceUnits)
+    fails { DeliveryRefused } {
+    let owners = city_names(names, rows.divisions)
+    let seen: Map<str, bool> = std.Map.new()
+    for index in 0..rows.aliases.len() {
+        let alias_city = rows.aliases[index].city_code.clone()
+        if !units.positions.contains_str(current_city_key(alias_city)) {
+            fail reference_hierarchy()
+        }
+        let canonical = check_alias(names, rows.aliases[index], owners)?
+        if seen.contains_str(canonical) { fail reference_conflict() }
+        seen.put(canonical, true)
+    }
+}

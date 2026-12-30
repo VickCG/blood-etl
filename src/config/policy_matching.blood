@@ -1,0 +1,95 @@
+namespace etl
+
+fn matching_number(node: std.json.DocNode, key: str, limit: u64) -> u64 fails { PolicyRefused } {
+    let path = "matching.$key"
+    let .Some(value) = policy_member(node, key, path)?.as_u64() else {
+        fail refuse_policy("E_POLICY_TYPE", path)
+    }
+    if value > limit { fail refuse_policy("E_POLICY_VALUE", path) }
+    value
+}
+
+fn parse_rewrites(names: PlaceNames, node: std.json.DocNode, key: str)
+    -> Vec<WordRewrite> fails { PolicyRefused } {
+    let path = "matching.address.$key"
+    let .Some(map) = node.get(key) else { return [] }
+    if !map.is_object() { fail refuse_policy("E_POLICY_TYPE", path) }
+    let rewrites: Vec<WordRewrite> = []
+    let fields = map.fields()
+    while fields.next(map) is .Some(field) {
+        if rewrites.len() >= MAX_ADDRESS_WORDS { fail refuse_policy("E_POLICY_LIMIT", path) }
+        rewrites.push(parse_rewrite(names, field.key_str(), field.value)?)
+    }
+    rewrites
+}
+
+fn parse_rewrite(names: PlaceNames, written: str, value: std.json.DocNode)
+    -> WordRewrite fails { PolicyRefused } {
+    let path = "matching.address"
+    let .Some(expanded) = value.as_str() else { fail refuse_policy("E_POLICY_TYPE", path) }
+    let text = expanded.clone()
+    if text != "" && canonicalize_name(names, text) != text {
+        fail refuse_policy("E_POLICY_VALUE", path)
+    }
+    WordRewrite { written: canonical_word(names, written, path)?, expanded: text }
+}
+
+fn parse_words(names: PlaceNames, node: std.json.DocNode, key: str)
+    -> Vec<str> fails { PolicyRefused } {
+    let path = "matching.address.$key"
+    let .Some(list) = node.get(key) else { return [] }
+    require_list(list, MAX_ADDRESS_WORDS, path)?
+    let words: Vec<str> = []
+    for index in 0..list.len() {
+        words.push(canonical_word(names, list_text(list, index, path)?, path)?)
+    }
+    words
+}
+
+fn parse_address_rules(node: std.json.DocNode) -> AddressRules fails { PolicyRefused } {
+    require_allowed_keys(node, [
+        "version", "abbreviations", "numbered_prefixes", "house_number_words", "unit_words"
+    ], "matching.address")?
+    let version = policy_text(node, "version", "matching.address.version")?
+    if !is_delivery_id(version) {
+        fail refuse_policy("E_POLICY_VALUE", "matching.address.version")
+    }
+    let names = new_place_names(empty_name_rules())
+    AddressRules {
+        version: version,
+        abbreviations: parse_rewrites(names, node, "abbreviations")?,
+        numbered_prefixes: parse_rewrites(names, node, "numbered_prefixes")?,
+        house_number_words: parse_words(names, node, "house_number_words")?,
+        unit_words: parse_words(names, node, "unit_words")?
+    }
+}
+
+fn check_weights(rules: MatchingRules) fails { PolicyRefused } {
+    if rules.name_weight_bp + rules.address_weight_bp != MAX_BASIS_POINTS {
+        fail refuse_policy("E_POLICY_VALUE", "matching.name_weight_bp")
+    }
+    if rules.review_bp > rules.suggest_bp {
+        fail refuse_policy("E_POLICY_VALUE", "matching.review_bp")
+    }
+}
+
+fn parse_matching(node: std.json.DocNode) -> MatchingRules fails { PolicyRefused } {
+    require_allowed_keys(node, [
+        "name_weight_bp", "address_weight_bp", "suggest_bp", "review_bp", "close_margin_bp",
+        "far_meters", "action", "address"
+    ], "matching")?
+    if policy_text(node, "action", "matching.action")? != "suggest_only" {
+        fail refuse_policy("E_POLICY_VALUE", "matching.action")
+    }
+    let rules = MatchingRules {
+        name_weight_bp: matching_number(node, "name_weight_bp", MAX_BASIS_POINTS)?,
+        address_weight_bp: matching_number(node, "address_weight_bp", MAX_BASIS_POINTS)?,
+        suggest_bp: matching_number(node, "suggest_bp", MAX_BASIS_POINTS)?,
+        review_bp: matching_number(node, "review_bp", MAX_BASIS_POINTS)?,
+        close_margin_bp: matching_number(node, "close_margin_bp", MAX_BASIS_POINTS)?,
+        far_meters: matching_number(node, "far_meters", MAX_FAR_METERS)?,
+        address: parse_address_rules(policy_member(node, "address", "matching.address")?)?
+    }
+    check_weights(rules)?
+    rules
+}

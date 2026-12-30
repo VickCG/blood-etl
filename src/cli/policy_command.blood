@@ -45,7 +45,9 @@ fn load_policy_request(path: str)
     fails { InvalidPlan, std.sys.IoError, DeliveryRefused, PolicyRefused } {
     let job = read_policy_job(path)?
     let policy = read_policy(job)?
-    PolicyRequest { job: job, policy: policy }
+    let request = PolicyRequest { job: job, policy: policy }
+    require_tables(request)?
+    request
 }
 
 fn publish_development_delivery(request: PolicyRequest)
@@ -55,6 +57,27 @@ fn publish_development_delivery(request: PolicyRequest)
     let result = verify_policy_delivery(request.job)?
     print_result(std.json.encode(result))?
     if result.counts.rejected > 0 { EXIT_REJECTS } else { 0 }
+}
+
+fn publish_processing_bundle(request: PolicyRequest, rules: ProcessingRules)
+    -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    run_processing_delivery(request, rules)?
+    let result = verify_policy_delivery(request.job)?
+    print_result(std.json.encode(result))?
+    if result.counts.rejected > 0 { EXIT_REJECTS } else { 0 }
+}
+
+fn publish_policy_bundle(request: PolicyRequest, arguments: Vec<str>)
+    -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    let wants_development = arguments.len() == 3 && arguments[2] == DEVELOPMENT_FLAG
+    if request.policy.processing is .Some(rules) {
+        if wants_development { fail DeliveryRefused { code: "E_UNSUPPORTED" } }
+        return publish_processing_bundle(request, rules)?
+    }
+    if !wants_development { fail DeliveryRefused { code: "E_UNSUPPORTED" } }
+    publish_development_delivery(request)?
 }
 
 fn dispatch_policy(arguments: Vec<str>)
@@ -74,10 +97,7 @@ fn dispatch_policy(arguments: Vec<str>)
         print_result(preview_policy_request(request, limit)?)?
         return 0
     }
-    if arguments.len() == 3 && arguments[2] == DEVELOPMENT_FLAG {
-        return publish_development_delivery(request)?
-    }
-    fail DeliveryRefused { code: "E_UNSUPPORTED" }
+    publish_policy_bundle(request, arguments)?
 }
 
 fn refuse_policy_command(code: str, field: str) -> u8 needs { std.sys.Stdio } {

@@ -1,0 +1,51 @@
+namespace etl
+
+const MAX_BASIS_POINTS: u64 = 10_000
+const MAX_FAR_METERS: u64 = 100_000
+const MAX_REVIEW_CASES: u64 = 10_000
+const MAX_MATCH_BLOCK: u64 = 50
+const MAX_DECISION_INDEX_BYTES: u64 = 16_777_216
+const MAX_ADDRESS_WORDS: u64 = 64
+
+@derive(std.Json, Copy)
+pub struct QualityRules {
+    pub max_decline_percent: u64
+    pub max_reject_percent: u64
+    pub min_gps_percent: Option<u64>
+    pub minimum_retained_percent: u64
+    pub minimum_first_records: Option<u64>
+    pub hold_if_all_gps_lost: bool
+}
+
+pub struct WordRewrite {
+    pub written: str
+    pub expanded: str
+}
+
+pub struct AddressRules {
+    pub version: str
+    pub abbreviations: Vec<WordRewrite>
+    pub numbered_prefixes: Vec<WordRewrite>
+    pub house_number_words: Vec<str>
+    pub unit_words: Vec<str>
+}
+
+pub struct MatchingRules {
+    pub name_weight_bp: u64
+    pub address_weight_bp: u64
+    pub suggest_bp: u64
+    pub review_bp: u64
+    pub close_margin_bp: u64
+    pub far_meters: u64
+    pub address: AddressRules
+}
+
+pub struct ComparisonRules {
+    pub fields: Vec<str>
+}
+
+pub struct ProcessingRules {
+    pub quality: QualityRules
+    pub comparison: ComparisonRules
+    pub matching: Option<MatchingRules>
+}

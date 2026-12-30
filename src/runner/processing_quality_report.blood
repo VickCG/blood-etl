@@ -1,0 +1,125 @@
+namespace etl
+
+const PERIOD_SUBJECT: str = "period"
+const PERIOD_VERSION: str = "period-1"
+
+@derive(std.Json, Copy)
+pub struct Ratio {
+    pub numerator: u64
+    pub denominator: u64
+    pub basis_points: u64
+}
+
+@derive(std.Json)
+pub struct QualityMetrics {
+    pub duplicate_keys: u64
+    pub conflict_keys: u64
+    pub rejected: Ratio
+    pub located: Ratio
+    pub decline: Option<Ratio>
+    pub retained: Option<Ratio>
+    pub previous_listed: u64
+    pub previous_located: u64
+}
+
+@derive(std.Json)
+pub struct ProcessingReport {
+    pub status: str
+    pub reasons: Vec<str>
+    pub released: Vec<str>
+    pub coverage: str
+    pub counts: IngestCounts
+    pub metrics: QualityMetrics
+    pub thresholds: QualityRules
+    pub rules_version: str
+    pub authorization_fingerprint: str
+    pub review: ReviewTotals
+    pub matching: MatchTotals
+}
+
+pub struct ReportInputs {
+    pub job: PolicyJob
+    pub counts: IngestCounts
+}
+
+fn ratio_of(numerator: u64, denominator: u64) -> Ratio {
+    Ratio {
+        numerator: numerator, denominator: denominator,
+        basis_points: share_basis_points(numerator, denominator)
+    }
+}
+
+fn decline_ratio(previous: u64, current: u64) -> Ratio {
+    let lost = if current >= previous { 0 } else { previous - current }
+    ratio_of(lost, previous)
+}
+
+fn quality_metrics(run: Processing, inputs: ReportInputs) -> QualityMetrics {
+    let counts = inputs.counts
+    let previous = run.totals.previous_listed
+    let has_baseline = inputs.job.baseline is .Some(_)
+    let decline: Option<Ratio> = .None
+    let retained: Option<Ratio> = .None
+    if has_baseline {
+        decline = .Some(decline_ratio(previous, run.tally.unique_keys))
+        retained = .Some(ratio_of(counts.valid, previous))
+    }
+    QualityMetrics {
+        duplicate_keys: run.tally.duplicate_keys, conflict_keys: run.tally.conflict_keys,
+        rejected: ratio_of(counts.rejected, counts.input),
+        located: ratio_of(counts.valid - counts.unlocated, counts.valid),
+        decline: decline, retained: retained, previous_listed: previous,
+        previous_located: run.totals.previous_located
+    }
+}
+
+fn processing_facts(run: Processing, inputs: ReportInputs) -> ProcessingFacts {
+    let job = inputs.job
+    ProcessingFacts {
+        is_comparison: job.mode == "comparison",
+        coverage_is_complete: job.coverage == "complete", allows_empty: job.allow_empty,
+        has_baseline: job.baseline is .Some(_), counts: inputs.counts, tally: run.tally.clone(),
+        previous_listed: run.totals.previous_listed,
+        previous_located: run.totals.previous_located,
+        open_reviews: run.totals.reviews.open, review_cases: run.totals.reviews.blocking
+    }
+}
+
+fn period_fingerprint(job: PolicyJob) -> str {
+    let parts: Vec<str> = [
+        PERIOD_VERSION.clone(), job.identity.source_id.clone(), job.input.file.sha256.clone(),
+        policy_baseline_digest(job) ?? "", job.policy.file.sha256.clone()
+    ]
+    let references = reference_digests(job)
+    for index in 0..references.len() { parts.push(references[index].sha256.clone()) }
+    evidence_fingerprint(parts)
+}
+
+fn add_reasons(mut approved: Map<str, bool>, reasons: Vec<str>) {
+    for index in 0..reasons.len() { approved.put(reasons[index].clone(), true) }
+}
+
+fn approved_period_reasons(context: ProcessingContext, fingerprint: str) -> Map<str, bool> {
+    let known = known_decisions(context, PERIOD_SUBJECT)
+    let approved: Map<str, bool> = std.Map.new()
+    let found = verdicts_for(known, fingerprint)
+    if !found.approves || found.rejects { return approved }
+    for index in 0..known.len() {
+        if known[index].fingerprint == fingerprint { add_reasons(mut approved, known[index].reasons) }
+    }
+    approved
+}
+
+fn build_processing_report(run: Processing, inputs: ReportInputs) -> ProcessingReport {
+    let reasons = processing_reasons(run.context.rules.quality, processing_facts(run, inputs))
+    let fingerprint = period_fingerprint(inputs.job)
+    let split = split_reasons(reasons, approved_period_reasons(run.context, fingerprint))
+    let status = if split.held.len() == 0 { QUALITY_PASS } else { QUALITY_HOLD }
+    ProcessingReport {
+        status: status.clone(), reasons: split.held.clone(), released: split.released.clone(),
+        coverage: inputs.job.coverage.clone(), counts: inputs.counts,
+        metrics: quality_metrics(run, inputs), thresholds: run.context.rules.quality,
+        rules_version: run.context.rules_version.clone(), authorization_fingerprint: fingerprint,
+        review: run.totals.reviews, matching: run.totals.matching
+    }
+}

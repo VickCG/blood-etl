@@ -1,0 +1,94 @@
+namespace etl
+
+const REASON_CLOSE_SCORES: str = "CLOSE_SCORES"
+const REASON_ONE_TO_MANY: str = "ONE_TO_MANY"
+const REASON_ESCALATED: str = "ESCALATED"
+const REASON_EVIDENCE_CHANGED: str = "EVIDENCE_CHANGED"
+const VERDICT_APPROVE: str = "approve"
+const VERDICT_REJECT: str = "reject"
+const BASIS_POINTS_FLOAT: f64 = 10_000.0
+
+pub struct ActiveDecision {
+    pub id: str
+    pub fingerprint: str
+    pub verdict: str
+    pub reasons: Vec<str>
+}
+
+fn ranks_before(first: Proposal, second: Proposal) -> bool {
+    if first.score != second.score { return first.score > second.score }
+    std.text.cmp(first.right_id, second.right_id) is .Less
+}
+
+fn insert_ranked(mut ranked: Vec<Proposal>, proposal: Proposal) {
+    ranked.push(proposal.clone())
+    let at = ranked.len() - 1
+    while at > 0 && ranks_before(ranked[at], ranked[at - 1]) {
+        let earlier = ranked[at - 1].clone()
+        ranked[at - 1] = ranked[at].clone()
+        ranked[at] = earlier
+        at -= 1
+    }
+}
+
+fn rank_proposals(proposals: Vec<Proposal>) -> Vec<Proposal> {
+    let ranked: Vec<Proposal> = []
+    for index in 0..proposals.len() { insert_ranked(mut ranked, proposals[index]) }
+    ranked
+}
+
+fn contest_reason(rules: MatchingRules, ranked: Vec<Proposal>) -> str {
+    let margin = rules.close_margin_bp.to_f64() / BASIS_POINTS_FLOAT
+    if ranked[0].score - ranked[1].score < margin { return REASON_CLOSE_SCORES }
+    REASON_ONE_TO_MANY
+}
+
+fn flag_contest(rules: MatchingRules, plausible: Vec<Proposal>) -> Vec<Proposal> {
+    let ranked = rank_proposals(plausible)
+    if ranked.len() < 2 { return ranked }
+    let reason = contest_reason(rules, ranked)
+    for index in 0..ranked.len() {
+        ranked[index].outcome = OUTCOME_REVIEW.clone()
+        ranked[index].reasons.push(reason.clone())
+    }
+    ranked
+}
+
+pub struct Verdicts {
+    pub approves: bool
+    pub rejects: bool
+    pub ids: Vec<str>
+}
+
+fn verdicts_for(known: Vec<ActiveDecision>, fingerprint: str) -> Verdicts {
+    let found = Verdicts { approves: false, rejects: false, ids: [] }
+    for index in 0..known.len() {
+        if known[index].fingerprint != fingerprint { continue }
+        if known[index].verdict == VERDICT_APPROVE { found.approves = true }
+        if known[index].verdict == VERDICT_REJECT { found.rejects = true }
+        found.ids.push(known[index].id.clone())
+    }
+    found
+}
+
+fn decide_proposal(mut proposal: Proposal, known: Vec<ActiveDecision>) {
+    let found = verdicts_for(known, proposal.fingerprint)
+    if found.approves && found.rejects {
+        proposal.outcome = OUTCOME_REVIEW.clone()
+        proposal.reasons.push(REASON_ESCALATED.clone())
+        return
+    }
+    if found.approves {
+        proposal.outcome = OUTCOME_APPROVED.clone()
+        return
+    }
+    if found.rejects {
+        proposal.outcome = OUTCOME_REJECTED.clone()
+        return
+    }
+    if known.len() == 0 { return }
+    proposal.outcome = OUTCOME_REVIEW.clone()
+    proposal.reasons.push(REASON_EVIDENCE_CHANGED.clone())
+}
+
+fn pair_subject(left_id: str, right_id: str) -> str { "pair:$left_id:$right_id" }

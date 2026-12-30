@@ -57,6 +57,10 @@ jobs:
       - run: python3 tests/delivery_periods_test.py ./blood-etl
       - run: python3 tests/delivery_policy_test.py ./blood-etl
       - run: python3 tests/policy_delivery_test.py ./blood-etl
+      - run: python3 tests/delivery_lookup_test.py ./blood-etl
+      - run: python3 tests/processing_delivery_test.py ./blood-etl
+      - run: python3 tests/processing_matching_test.py ./blood-etl
+      - run: python3 tests/processing_policy_test.py ./blood-etl
       - run: python3 tests/delivery_recovery_test.py ./blood-etl
       - run: python3 tests/network_filter_test.py ./blood-etl
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0

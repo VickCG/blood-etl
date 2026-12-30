@@ -41,6 +41,8 @@ pub enum KeyRules {
 pub struct Policy {
     pub mapping: Mapping
     pub derivations: Vec<Derivation>
+    pub lookups: Vec<LookupRules>
+    pub processing: Option<ProcessingRules>
 }
 
 pub struct BoundFile {

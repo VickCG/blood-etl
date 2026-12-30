@@ -1,0 +1,93 @@
+namespace etl
+
+const REASON_REVIEW_REQUIRED: str = "REVIEW_REQUIRED"
+const REASON_REVIEW_OVERLOAD: str = "REVIEW_OVERLOAD"
+const PERCENT_SCALE: u64 = 100
+
+pub struct ProcessingFacts {
+    pub is_comparison: bool
+    pub coverage_is_complete: bool
+    pub allows_empty: bool
+    pub has_baseline: bool
+    pub counts: IngestCounts
+    pub tally: Tally
+    pub previous_listed: u64
+    pub previous_located: u64
+    pub open_reviews: u64
+    pub review_cases: u64
+}
+
+pub struct ReasonSplit {
+    pub held: Vec<str>
+    pub released: Vec<str>
+}
+
+fn is_approved_empty_input(facts: ProcessingFacts) -> bool {
+    facts.allows_empty && facts.coverage_is_complete && facts.counts.input == 0
+}
+
+fn has_processing_decline(rules: QualityRules, facts: ProcessingFacts) -> bool {
+    if !facts.has_baseline || is_approved_empty_input(facts) { return false }
+    let decline = decline_basis_points(facts.previous_listed, facts.tally.unique_keys)
+    decline > rules.max_decline_percent * BASIS_POINTS_PER_PERCENT
+}
+
+fn lacks_coordinates(rules: QualityRules, facts: ProcessingFacts) -> bool {
+    let .Some(minimum) = rules.min_gps_percent else { return false }
+    let located = facts.counts.valid - facts.counts.unlocated
+    share_basis_points(located, facts.counts.valid) < minimum * BASIS_POINTS_PER_PERCENT
+}
+
+fn falls_below_retained(rules: QualityRules, facts: ProcessingFacts) -> bool {
+    if !facts.has_baseline {
+        let .Some(minimum) = rules.minimum_first_records else { return false }
+        return facts.counts.valid < minimum
+    }
+    facts.counts.valid * PERCENT_SCALE < facts.previous_listed * rules.minimum_retained_percent
+}
+
+fn lost_all_coordinates(rules: QualityRules, facts: ProcessingFacts) -> bool {
+    if !rules.hold_if_all_gps_lost || !facts.has_baseline { return false }
+    let located = facts.counts.valid - facts.counts.unlocated
+    facts.counts.valid > 0 && located == 0 && facts.previous_located > 0
+}
+
+fn fails_run_quality(rules: QualityRules, facts: ProcessingFacts) -> bool {
+    if is_approved_empty_input(facts) { return false }
+    if facts.counts.valid == 0 { return true }
+    falls_below_retained(rules, facts) || lost_all_coordinates(rules, facts)
+}
+
+fn processing_reasons(rules: QualityRules, facts: ProcessingFacts) -> Vec<str> {
+    let reasons: Vec<str> = []
+    let rejects = share_basis_points(facts.counts.rejected, facts.counts.input)
+    let is_unexplained_empty = facts.counts.valid == 0 && !is_approved_empty_input(facts)
+    push_reason(mut reasons, "INCOMPLETE_COVERAGE", !facts.coverage_is_complete)
+    push_reason(mut reasons, "CONFLICTING_KEYS", facts.tally.conflict_keys > 0)
+    push_reason(mut reasons, "DUPLICATE_KEYS", facts.tally.duplicate_keys > 0)
+    push_reason(mut reasons, "EMPTY_INPUT", is_unexplained_empty)
+    push_reason(mut reasons, "SHARP_DECLINE", has_processing_decline(rules, facts))
+    push_reason(mut reasons, "NO_BASELINE", facts.is_comparison && !facts.has_baseline)
+    push_reason(mut reasons, "REJECT_RATE", rejects > rules.max_reject_percent * BASIS_POINTS_PER_PERCENT)
+    push_reason(mut reasons, "LOW_GPS_COVERAGE", lacks_coordinates(rules, facts))
+    push_reason(mut reasons, "RUN_QUALITY", fails_run_quality(rules, facts))
+    push_reason(mut reasons, REASON_REVIEW_REQUIRED, facts.open_reviews > 0)
+    push_reason(mut reasons, REASON_REVIEW_OVERLOAD, facts.review_cases > MAX_REVIEW_CASES)
+    reasons
+}
+
+fn is_releasable(reason: str) -> bool {
+    reason == "DUPLICATE_KEYS" || reason == "EMPTY_INPUT" || reason == "SHARP_DECLINE"
+        || reason == "NO_BASELINE" || reason == "REJECT_RATE" || reason == "LOW_GPS_COVERAGE"
+        || reason == "RUN_QUALITY"
+}
+
+fn split_reasons(reasons: Vec<str>, approved: Map<str, bool>) -> ReasonSplit {
+    let split = ReasonSplit { held: [], released: [] }
+    for index in 0..reasons.len() {
+        let reason = reasons[index].clone()
+        let is_released = is_releasable(reason) && approved.contains_str(reason)
+        if is_released { split.released.push(reason) } else { split.held.push(reason) }
+    }
+    split
+}

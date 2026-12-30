@@ -11,6 +11,7 @@ from pathlib import Path
 from delivery_data import (build_attempt, csv_bytes, delivery_files, publish, read_bundle,
                            run_engine, store)
 from policy_data import build_policy_attempt, read_policy_bundle
+from processing_data import approve_period, build_period, process, read_processing
 
 BINARY = Path(sys.argv[1]).resolve()
 ROWS = 3200
@@ -43,6 +44,16 @@ def build_processing(root):
     attempt = build_policy_attempt(root, "processing", source_rows())
     attempt.flags = ("--development",)
     attempt.read = read_policy_bundle
+    return attempt
+
+
+def build_ready(root):
+    """A first import whose approved period writes ready intents."""
+    rows = [row for row in source_rows() if row["store_name"] != "Changed"]
+    held = process(BINARY, build_period(root, "waiting", rows), code=3)
+    shutil.rmtree(root / "waiting")
+    attempt = build_period(root, "approved", rows, decisions=[approve_period(held)])
+    attempt.read = read_processing
     return attempt
 
 
@@ -138,6 +149,9 @@ def main():
         attempt = build(Path(directory))
         check_stale_temporary(attempt, sweep_contract(attempt))
         sweep_contract(build_processing(Path(directory)))
+        ready = build_ready(Path(directory))
+        sweep_contract(ready)
+        assert ready.read(ready)["streams"]["ready"], "the swept period released no intent"
     print("PASS: every interrupted delivery resumed to the uninterrupted bundle")
 
 

@@ -3,10 +3,11 @@ namespace etl
 pub struct RecordBuilder {
     pub normalizer: Normalizer
     pub rules: KeyRules
+    pub geography: Option<Geography>
 }
 
 fn new_record_builder(rules: KeyRules) -> RecordBuilder {
-    RecordBuilder { normalizer: new_normalizer(), rules: rules.clone() }
+    RecordBuilder { normalizer: new_normalizer(), rules: rules.clone(), geography: .None }
 }
 
 fn candidate_json(store: Store) -> str {
@@ -22,11 +23,20 @@ fn candidate_json(store: Store) -> str {
 
 fn keys_json(builder: RecordBuilder, store: Store) -> str {
     match builder.rules.clone() {
-        .Standard(folds_accents) => standard_keys_json(builder, store, folds_accents),
-        .Derived(derivations) => {
-            let values = derive_values(builder.normalizer, derivations, store)
-            derived_keys_json(derivations, values)
+        .Standard(folds_accents) => {
+            let keys = standard_keys_json(builder, store, folds_accents)
+            "\"keys\":$keys"
         }
+        .Derived(derivations) => derived_members(builder, store, derivations),
+    }
+}
+
+fn derived_members(builder: RecordBuilder, store: Store, derivations: Vec<Derivation>) -> str {
+    let values = derive_values(builder.normalizer, derivations, store)
+    let keys = "\"keys\":${derived_keys_json(derivations, values)}"
+    match builder.geography {
+        .Some(geography) => "$keys,\"division\":${division_json(geography, store, values)}",
+        .None => keys,
     }
 }
 
@@ -48,7 +58,7 @@ fn observation_line(builder: RecordBuilder, store: Store, origin: RowOrigin) -> 
     let head = "{\"row\":${origin.row},\"evidenceRef\":${std.json.encode(origin.reference)}"
     let candidate = candidate_json(store)
     let keys = keys_json(builder, store)
-    "$head,\"candidate\":$candidate,\"keys\":$keys}"
+    "$head,\"candidate\":$candidate,$keys}"
 }
 
 pub struct RowOrigin {

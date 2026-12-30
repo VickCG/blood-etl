@@ -1,0 +1,80 @@
+namespace etl
+
+const MAX_PERCENT_VALUE: u64 = 100
+
+fn require_bounded(node: std.json.DocNode, key: str, limit: u64) -> u64 fails { PolicyRefused } {
+    let .Some(value) = policy_member(node, key, "quality.$key")?.as_u64() else {
+        fail refuse_policy("E_POLICY_TYPE", "quality.$key")
+    }
+    if value > limit { fail refuse_policy("E_POLICY_VALUE", "quality.$key") }
+    value
+}
+
+fn optional_bounded(node: std.json.DocNode, key: str, limit: u64)
+    -> Option<u64> fails { PolicyRefused } {
+    if policy_member(node, key, "quality.$key")?.is_null() { return .None }
+    .Some(require_bounded(node, key, limit)?)
+}
+
+fn require_boolean(node: std.json.DocNode, key: str, path: str) -> bool fails { PolicyRefused } {
+    let .Some(value) = policy_member(node, key, path)?.as_bool() else {
+        fail refuse_policy("E_POLICY_TYPE", path)
+    }
+    value
+}
+
+fn parse_quality(node: std.json.DocNode) -> QualityRules fails { PolicyRefused } {
+    require_allowed_keys(node, [
+        "max_decline_percent", "max_reject_percent", "min_gps_percent",
+        "minimum_retained_percent", "minimum_first_records", "hold_if_all_gps_lost"
+    ], "quality")?
+    QualityRules {
+        max_decline_percent: require_bounded(node, "max_decline_percent", MAX_PERCENT_VALUE)?,
+        max_reject_percent: require_bounded(node, "max_reject_percent", MAX_PERCENT_VALUE)?,
+        min_gps_percent: optional_bounded(node, "min_gps_percent", MAX_PERCENT_VALUE)?,
+        minimum_retained_percent: require_bounded(
+            node, "minimum_retained_percent", MAX_PERCENT_VALUE
+        )?,
+        minimum_first_records: optional_bounded(node, "minimum_first_records", MAX_SNAPSHOT_BYTES)?,
+        hold_if_all_gps_lost: require_boolean(
+            node, "hold_if_all_gps_lost", "quality.hold_if_all_gps_lost"
+        )?
+    }
+}
+
+fn require_choice_text(node: std.json.DocNode, key: str, expected: str)
+    fails { PolicyRefused } {
+    let path = "comparison.$key"
+    if policy_text(node, key, path)? != expected { fail refuse_policy("E_POLICY_VALUE", path) }
+}
+
+fn comparable_field(name: str) -> bool {
+    name == "countryCode" || name == "name" || name == "address" || name == "latitude"
+        || name == "longitude" || name == "division"
+}
+
+fn parse_compared_fields(node: std.json.DocNode) -> Vec<str> fails { PolicyRefused } {
+    let list = policy_member(node, "fields", "comparison.fields")?
+    require_list(list, 6, "comparison.fields")?
+    if list.len() == 0 { fail refuse_policy("E_POLICY_REQUIRED", "comparison.fields") }
+    let fields: Vec<str> = []
+    for index in 0..list.len() {
+        let name = list_text(list, index, "comparison.fields")?
+        if !comparable_field(name) || fields.contains(name) {
+            fail refuse_policy("E_POLICY_VALUE", "comparison.fields")
+        }
+        fields.push(name)
+    }
+    fields
+}
+
+fn parse_comparison(node: std.json.DocNode) -> ComparisonRules fails { PolicyRefused } {
+    require_allowed_keys(node, [
+        "key", "fields", "on_missing", "on_conflict", "on_missing_location"
+    ], "comparison")?
+    require_choice_text(node, "key", "sourceRecordId")?
+    require_choice_text(node, "on_missing", "propose_unlist")?
+    require_choice_text(node, "on_conflict", "hold")?
+    require_choice_text(node, "on_missing_location", "retain_and_hide_if_address_changed")?
+    ComparisonRules { fields: parse_compared_fields(node)? }
+}

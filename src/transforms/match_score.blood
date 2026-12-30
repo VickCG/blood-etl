@@ -1,0 +1,156 @@
+namespace etl
+
+const EARTH_RADIUS_METERS: f64 = 6_371_000.0
+const HALF_TURN_DEGREES: f64 = 180.0
+const BASIS_POINT_SCALE: f64 = 10_000.0
+
+const OUTCOME_SUGGEST: str = "suggest"
+const OUTCOME_REVIEW: str = "review"
+const OUTCOME_DISTINCT: str = "distinct"
+const OUTCOME_APPROVED: str = "approved"
+const OUTCOME_REJECTED: str = "rejected"
+
+pub struct Proposal {
+    pub left_id: str
+    pub right_id: str
+    pub score: f64
+    pub name_score: f64
+    pub address_score: f64
+    pub outcome: str
+    pub reasons: Vec<str>
+    pub fingerprint: str
+    pub distance_meters: Option<f64>
+}
+
+fn word_set(words: Vec<str>, min_length: u64) -> Map<str, bool> {
+    let set: Map<str, bool> = std.Map.new()
+    for index in 0..words.len() {
+        if std.text.len(words[index]) >= min_length { set.insert(words[index].clone(), true) }
+    }
+    set
+}
+
+fn count_shared(first: Map<str, bool>, second: Map<str, bool>) -> u64 {
+    let keys = first.keys_view()
+    let shared: u64 = 0
+    for index in 0..keys.len() {
+        if second.contains_str(keys[index]) { shared += 1 }
+    }
+    shared
+}
+
+fn jaccard(first: Map<str, bool>, second: Map<str, bool>) -> f64 {
+    let shared = count_shared(first, second)
+    let union = first.len() + second.len() - shared
+    if union == 0 { return 0.0 }
+    shared.to_f64() / union.to_f64()
+}
+
+fn name_score(left: MatchFeatures, right: MatchFeatures) -> f64 {
+    jaccard(word_set(left.name_words, 1), word_set(right.name_words, 1))
+}
+
+fn address_score(left: MatchFeatures, right: MatchFeatures) -> f64 {
+    let first = word_set(left.address_words, MIN_TOKEN_LENGTH)
+    let second = word_set(right.address_words, MIN_TOKEN_LENGTH)
+    if first.len() == 0 || second.len() == 0 { return 0.0 }
+    jaccard(first, second)
+}
+
+fn radians(degrees: f64) -> f64 {
+    degrees * std.f64.PI / HALF_TURN_DEGREES
+}
+
+fn coordinate_of(value: Option<str>) -> Option<f64> {
+    let .Some(text) = value else { return .None }
+    let parsed: Option<f64> = try std.num.parse_f64(text)
+    parsed
+}
+
+@derive(Copy)
+pub struct GeoPosition {
+    pub latitude: f64
+    pub longitude: f64
+}
+
+fn position_of(features: MatchFeatures) -> Option<GeoPosition> {
+    let .Some(latitude) = coordinate_of(features.latitude) else { return .None }
+    let .Some(longitude) = coordinate_of(features.longitude) else { return .None }
+    .Some(GeoPosition { latitude: latitude, longitude: longitude })
+}
+
+fn haversine_meters(from: GeoPosition, to: GeoPosition) -> f64 {
+    let latitude_delta = radians(to.latitude - from.latitude)
+    let longitude_delta = radians(to.longitude - from.longitude)
+    let latitude_sine = std.f64.sin(latitude_delta / 2.0)
+    let longitude_sine = std.f64.sin(longitude_delta / 2.0)
+    let cosines = std.f64.cos(radians(from.latitude)) * std.f64.cos(radians(to.latitude))
+    let haversine = latitude_sine * latitude_sine + cosines * longitude_sine * longitude_sine
+    2.0 * EARTH_RADIUS_METERS * std.f64.asin(std.f64.sqrt(haversine))
+}
+
+fn distance_between(left: MatchFeatures, right: MatchFeatures) -> Option<f64> {
+    let .Some(from) = position_of(left) else { return .None }
+    let .Some(to) = position_of(right) else { return .None }
+    .Some(haversine_meters(from, to))
+}
+
+fn push_doubt(mut reasons: Vec<str>, code: str, applies: bool) {
+    if applies { reasons.push(code.clone()) }
+}
+
+fn find_doubts(matcher: Matcher, pair: FeaturePair) -> Vec<str> {
+    let left = pair.left.clone()
+    let right = pair.right.clone()
+    let reasons: Vec<str> = []
+    let has_numbers = left.house_number != "" && right.house_number != ""
+    let distance = distance_between(left, right)
+    let is_far = match distance {
+        .Some(meters) => meters > matcher.rules.far_meters.to_f64(),
+        .None => false,
+    }
+    let is_reused = left.id == right.id && name_score(left, right) == 0.0
+    push_doubt(mut reasons, "STREET_NUMBER_DIFFERS", has_numbers && left.house_number != right.house_number)
+    push_doubt(mut reasons, "DIFFERENT_UNIT", left.units != right.units)
+    push_doubt(mut reasons, "COORDINATES_FAR", is_far)
+    push_doubt(mut reasons, "REUSED_KEY", is_reused)
+    reasons
+}
+
+pub struct FeaturePair {
+    pub left: MatchFeatures
+    pub right: MatchFeatures
+}
+
+fn outcome_of(rules: MatchingRules, score: f64) -> str {
+    if score >= rules.suggest_bp.to_f64() / BASIS_POINT_SCALE { return OUTCOME_SUGGEST }
+    if score >= rules.review_bp.to_f64() / BASIS_POINT_SCALE { return OUTCOME_REVIEW }
+    OUTCOME_DISTINCT
+}
+
+fn pair_fingerprint(rules: MatchingRules, pair: FeaturePair) -> str {
+    let evidence: Vec<str> = [
+        rules.address.version.clone(), pair.left.name.clone(), pair.left.address.clone(),
+        pair.right.name.clone(), pair.right.address.clone()
+    ]
+    text_digest(std.json.encode(evidence))
+}
+
+fn score_pair(matcher: Matcher, pair: FeaturePair) -> Proposal {
+    let name = name_score(pair.left, pair.right)
+    let address = address_score(pair.left, pair.right)
+    let name_weight = matcher.rules.name_weight_bp.to_f64() / BASIS_POINT_SCALE
+    let address_weight = matcher.rules.address_weight_bp.to_f64() / BASIS_POINT_SCALE
+    let score = name_weight * name + address_weight * address
+    let reasons = find_doubts(matcher, pair)
+    let base = outcome_of(matcher.rules, score)
+    let is_doubted = base != OUTCOME_DISTINCT && reasons.len() > 0
+    let outcome = if is_doubted { OUTCOME_REVIEW.clone() } else { base }
+    Proposal {
+        left_id: pair.left.id.clone(), right_id: pair.right.id.clone(), score: score,
+        name_score: name, address_score: address,
+        outcome: outcome, reasons: reasons,
+        fingerprint: pair_fingerprint(matcher.rules, pair),
+        distance_meters: distance_between(pair.left, pair.right)
+    }
+}

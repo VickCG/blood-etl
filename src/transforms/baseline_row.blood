@@ -1,0 +1,119 @@
+namespace etl
+
+const STATUS_CLOSED: str = "closed"
+
+pub struct BaselineEntry {
+    pub entity_key: str
+    pub evidence_ref: str
+    pub revision: u64
+    pub listed: bool
+    pub status: str
+    pub observed: Store
+    pub observed_json: str
+    pub place: PriorPlace
+    pub city_code: str
+    pub ward_code: str
+    pub row_hash: str
+}
+
+fn baseline_invalid() -> DeliveryRefused { DeliveryRefused { code: "E_BASELINE" } }
+
+fn baseline_member(node: std.json.DocNode, key: str)
+    -> std.json.DocNode from { node } fails { DeliveryRefused } {
+    let .Some(member) = node.get(key) else { fail baseline_invalid() }
+    member
+}
+
+fn baseline_text(node: std.json.DocNode, key: str) -> str fails { DeliveryRefused } {
+    let .Some(text) = baseline_member(node, key)?.as_str() else { fail baseline_invalid() }
+    text.clone()
+}
+
+fn optional_baseline_text(node: std.json.DocNode, key: str) -> str fails { DeliveryRefused } {
+    if baseline_member(node, key)?.is_null() { return "" }
+    baseline_text(node, key)?
+}
+
+fn baseline_flag(node: std.json.DocNode, key: str) -> bool fails { DeliveryRefused } {
+    let .Some(value) = baseline_member(node, key)?.as_bool() else { fail baseline_invalid() }
+    value
+}
+
+fn baseline_members(node: std.json.DocNode, allowed: Vec<str>) fails { DeliveryRefused } {
+    let checked: Option<()> = try check_keys(node, allowed)
+    if checked is .None { fail baseline_invalid() }
+}
+
+fn stored_coordinate(node: std.json.DocNode, key: str) -> Option<str> fails { DeliveryRefused } {
+    let member = baseline_member(node, key)?
+    if member.is_null() { return .None }
+    if !member.is_number() { fail baseline_invalid() }
+    let raw = std.text.from_utf8_lossy(member.raw_bytes())
+    let parsed: Option<f64> = try std.num.parse_f64(raw)
+    let .Some(number) = parsed else { fail baseline_invalid() }
+    .Some(format_coordinate(number))
+}
+
+fn stored_point(node: std.json.DocNode) -> Option<Point> fails { DeliveryRefused } {
+    let latitude = stored_coordinate(node, "latitude")?
+    let longitude = stored_coordinate(node, "longitude")?
+    let .Some(north) = latitude else {
+        if longitude is .Some(_) { fail baseline_invalid() }
+        return .None
+    }
+    let .Some(east) = longitude else { fail baseline_invalid() }
+    .Some(Point { latitude: north.clone(), longitude: east.clone() })
+}
+
+fn stored_place(node: std.json.DocNode) -> PriorPlace fails { DeliveryRefused } {
+    baseline_members(node, [
+        "name", "normalizedName", "addressLine", "countryCode", "latitude", "longitude",
+        "locationOrigin", "isLocationHidden", "cityCode", "wardCode"
+    ])?
+    let origin = baseline_text(node, "locationOrigin")?
+    if origin != ORIGIN_OBSERVED && origin != ORIGIN_RETAINED { fail baseline_invalid() }
+    PriorPlace {
+        point: stored_point(node)?, origin: origin,
+        is_hidden: baseline_flag(node, "isLocationHidden")?,
+        address: optional_baseline_text(node, "addressLine")?
+    }
+}
+
+fn observed_store(node: std.json.DocNode) -> Store fails { DeliveryRefused } {
+    baseline_members(node, [
+        "sourceRecordId", "countryCode", "name", "address", "latitude", "longitude"
+    ])?
+    let found: Option<Store> = try validate_store(contract_columns(node))
+    let .Some(store) = found else { fail baseline_invalid() }
+    store
+}
+
+fn build_baseline_entry(root: std.json.DocNode) -> BaselineEntry fails { DeliveryRefused } {
+    baseline_members(root, [
+        "entityKey", "sourceRecordId", "evidenceRef", "revision", "listed", "status",
+        "observed", "stored", "rowHash"
+    ])?
+    let observed_node = baseline_member(root, "observed")?
+    let observed = observed_store(observed_node)?
+    if observed.source_record_id != baseline_text(root, "sourceRecordId")? { fail baseline_invalid() }
+    let stored = baseline_member(root, "stored")?
+    let .Some(revision) = baseline_member(root, "revision")?.as_u64() else { fail baseline_invalid() }
+
+    BaselineEntry {
+        entity_key: baseline_text(root, "entityKey")?,
+        evidence_ref: baseline_text(root, "evidenceRef")?, revision: revision,
+        listed: baseline_flag(root, "listed")?, status: baseline_text(root, "status")?,
+        observed: observed,
+        observed_json: std.text.from_utf8_lossy(observed_node.raw_bytes()),
+        place: stored_place(stored)?,
+        city_code: optional_baseline_text(stored, "cityCode")?,
+        ward_code: optional_baseline_text(stored, "wardCode")?,
+        row_hash: baseline_text(root, "rowHash")?
+    }
+}
+
+fn parse_baseline_entry(line: str) -> BaselineEntry fails { DeliveryRefused } {
+    let parsed: Option<std.json.Doc> = try std.json.Doc.parse(line)
+    let .Some(document) = parsed else { fail baseline_invalid() }
+    build_baseline_entry(document.root())?
+}

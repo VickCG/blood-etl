@@ -1,0 +1,195 @@
+namespace etl
+
+const CASE_VERSION: str = "review-1"
+
+@derive(std.Json)
+pub struct ChangeRecord {
+    pub source_record_id: str
+    pub entity_key: Option<str>
+    pub classification: str
+    pub formatting_only: bool
+    pub actionable: bool
+    pub needs_review: bool
+    pub changed_fields: Vec<str>
+    pub reasons: Vec<str>
+    pub before_ref: Option<str>
+    pub after_ref: Option<str>
+    pub decision_refs: Vec<str>
+    pub rules_version: str
+}
+
+pub struct KeyRecord {
+    pub current: Option<CurrentGroup>
+    pub prior: Option<BaselineEntry>
+}
+
+pub struct KeyOutcome {
+    pub key: str
+    pub change: KeyChange
+    pub verdict: CaseVerdict
+}
+
+fn record_key_name(entity: KeyRecord) -> str {
+    if entity.current is .Some(current) { return current.state.listing.store.source_record_id.clone() }
+    if entity.prior is .Some(prior) { return prior.observed.source_record_id.clone() }
+    ""
+}
+
+fn before_ref(entity: KeyRecord) -> Option<str> {
+    let .Some(prior) = entity.prior else { return .None }
+    .Some(prior.evidence_ref.clone())
+}
+
+fn after_ref(entity: KeyRecord) -> Option<str> {
+    let .Some(current) = entity.current else { return .None }
+    .Some(current.state.listing.evidence_ref.clone())
+}
+
+fn entity_key_of(entity: KeyRecord) -> Option<str> {
+    let .Some(prior) = entity.prior else { return .None }
+    .Some(prior.entity_key.clone())
+}
+
+fn count_records(mut run: Processing, entity: KeyRecord) {
+    if entity.current is .Some(current) { count_group(mut run.tally, current.group) }
+    let .Some(prior) = entity.prior else { return }
+    run.tally.baseline_records += 1
+    if !prior.listed { return }
+    run.totals.previous_listed += 1
+    if prior.place.point is .Some(_) { run.totals.previous_located += 1 }
+}
+
+fn count_classification(mut tally: Tally, change: KeyChange) {
+    match change.classification.clone() {
+        "ADDED" => { tally.added += 1 }
+        "CHANGED" => { tally.changed += 1 }
+        "MISSING" => { tally.missing += 1 }
+        "CONFLICT" => { tally.conflict += 1 }
+        _ => { tally.unchanged += 1 }
+    }
+    if change.formatting_only { tally.formatting_only += 1 }
+}
+
+fn classify_record(context: ProcessingContext, entity: KeyRecord) -> Option<KeyChange> {
+    if entity.current is .Some(current) {
+        return .Some(classify_current(context.changes, current.state, entity.prior))
+    }
+    let .Some(prior) = entity.prior else { return .None }
+    missing_key_change(context.changes, prior)
+}
+
+fn case_evidence(context: ProcessingContext, entity: KeyRecord) -> str {
+    let parts: Vec<str> = [CASE_VERSION.clone(), context.rules_version.clone(), record_key_name(entity)]
+    let prior_hash = ""
+    if entity.prior is .Some(prior) { prior_hash = prior.row_hash.clone() }
+    parts.push(prior_hash)
+    if entity.current is .Some(current) { push_all(mut parts, current.versions) }
+    evidence_fingerprint(parts)
+}
+
+fn push_all(mut parts: Vec<str>, added: Vec<str>) {
+    for index in 0..added.len() { parts.push(added[index].clone()) }
+}
+
+fn case_references(entity: KeyRecord) -> Vec<str> {
+    let references: Vec<str> = []
+    if entity.prior is .Some(prior) { references.push(prior.evidence_ref.clone()) }
+    let .Some(current) = entity.current else { return references }
+    references.push(current.group.first.reference.clone())
+    if current.group.conflict is .Some(other) { references.push(other.reference.clone()) }
+    references
+}
+
+fn entity_case(context: ProcessingContext, entity: KeyRecord, change: KeyChange) -> ReviewRecord {
+    let subject = record_key_name(entity)
+    let fingerprint = case_evidence(context, entity)
+    let members = if entity.current is .Some(current) { current.group.members } else { 0 }
+    ReviewRecord {
+        case_id: review_case_id(subject, fingerprint), kind: CASE_KIND_ENTITY, subject: subject,
+        fingerprint: fingerprint, reasons: change.case_reasons.clone(),
+        revision: context.decisions_revision,
+        actions: review_actions(change.classification == CLASS_CONFLICT), blocking: true,
+        refs: case_references(entity), members: members
+    }
+}
+
+fn settle_case(mut run: Processing, entity: KeyRecord, change: KeyChange)
+    -> CaseVerdict needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    if change.case_reasons.len() == 0 {
+        return CaseVerdict { verdict: VERDICT_APPROVE.clone(), decision_refs: [] }
+    }
+    let record = entity_case(run.context, entity, change)
+    let verdict = entity_verdict(known_decisions(run.context, record.subject), record)
+    run.totals.reviews.blocking += 1
+    if verdict.verdict == VERDICT_OPEN {
+        run.totals.reviews.open += 1
+        run.tally.review += 1
+        push_review(mut run, record)?
+    }
+    if verdict.verdict == VERDICT_REJECT { run.totals.held_keys += 1 }
+    verdict
+}
+
+fn is_actionable(context: ProcessingContext, outcome: KeyOutcome) -> bool {
+    if outcome.verdict.verdict != VERDICT_APPROVE { return false }
+    if outcome.change.classification == CLASS_CONFLICT { return false }
+    outcome.change.classification != CLASS_MISSING || context.changes.coverage_is_complete
+}
+
+fn push_change(mut run: Processing, entity: KeyRecord, outcome: KeyOutcome)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    if outcome.change.classification == CLASS_UNCHANGED { return }
+    let change = outcome.change.clone()
+    let reasons = change.reasons.clone()
+    push_all(mut reasons, change.case_reasons)
+    let record = ChangeRecord {
+        source_record_id: outcome.key.clone(), entity_key: entity_key_of(entity),
+        classification: change.classification.clone(), formatting_only: change.formatting_only,
+        actionable: is_actionable(run.context, outcome),
+        needs_review: outcome.verdict.verdict == VERDICT_OPEN,
+        changed_fields: change.fields.clone(), reasons: reasons, before_ref: before_ref(entity),
+        after_ref: after_ref(entity), decision_refs: outcome.verdict.decision_refs.clone(),
+        rules_version: run.context.rules_version.clone()
+    }
+    push_stream_line(mut run.writers.changes, std.json.encode(record))?
+    flush_full_stream(mut run.writers.changes, mut run.writers.entries)?
+}
+
+fn record_key(mut run: Processing, entity: KeyRecord)
+    needs { std.sys.Fs } fails { std.sys.IoError, DeliveryRefused } {
+    count_records(mut run, entity)
+    let .Some(change) = classify_record(run.context, entity) else { return }
+    count_classification(mut run.tally, change)
+    let verdict = settle_case(mut run, entity, change)?
+    let outcome = KeyOutcome { key: record_key_name(entity), change: change, verdict: verdict }
+    push_change(mut run, entity, outcome)?
+    plan_key(mut run, entity, outcome)?
+    collect_match_member(mut run, entity, outcome.change)?
+}
+
+fn join_key(current: std.os.Fd, previous: std.os.Fd, mut run: Processing)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    let key = smallest_key(run.sides.current, run.sides.previous)
+    let group: Option<CurrentGroup> = if side_has_key(run.sides.current, key) {
+        .Some(take_listing_group(current, mut run.sides.current, mut run.writers)?)
+    } else {
+        .None
+    }
+    let prior: Option<BaselineEntry> = if side_has_key(run.sides.previous, key) {
+        .Some(take_baseline_entry(previous, mut run.sides.previous)?)
+    } else {
+        .None
+    }
+    record_key(mut run, KeyRecord { current: group, prior: prior })?
+}
+
+fn join_inputs(current: std.os.Fd, previous: std.os.Fd, mut run: Processing)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Conflict, DeliveryRefused } {
+    advance_side(current, mut run.sides.current)?
+    advance_side(previous, mut run.sides.previous)?
+    while run.sides.current.head is .Some(_) || run.sides.previous.head is .Some(_) {
+        join_key(current, previous, mut run)?
+    }
+}

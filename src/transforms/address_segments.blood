@@ -1,0 +1,215 @@
+namespace etl
+
+const OPEN_PARENTHESIS_CODE: u32 = 40
+const CLOSE_PARENTHESIS_CODE: u32 = 41
+const COMMA_CODE: u32 = 44
+const SEMICOLON_CODE: u32 = 59
+const EN_DASH_CODE: u32 = 8211
+const EM_DASH_CODE: u32 = 8212
+const LINE_FEED_CODE: u32 = 10
+
+pub struct AddressSegment {
+    pub written: str
+    pub readings: Vec<NameReading>
+    pub is_ward: bool
+    pub is_below_city: bool
+}
+
+struct Scrubbed {
+    kept: str
+    pending: str
+    is_open: bool
+}
+
+fn take_scrubbed(mut state: Scrubbed, code: u32) {
+    if state.is_open && code == CLOSE_PARENTHESIS_CODE {
+        state.pending = ""
+        state.is_open = false
+        std.text.push(mut state.kept, " ")
+        return
+    }
+    if state.is_open {
+        std.text.push_scalar(mut state.pending, code)
+        return
+    }
+    if code != OPEN_PARENTHESIS_CODE {
+        std.text.push_scalar(mut state.kept, code)
+        return
+    }
+    state.is_open = true
+    std.text.push_scalar(mut state.pending, code)
+}
+
+fn drop_parentheses(address: str) -> str {
+    let codes = code_points(address)
+    let state = Scrubbed { kept: "", pending: "", is_open: false }
+    for index in 0..codes.len() { take_scrubbed(mut state, codes[index]) }
+    "${state.kept}${state.pending}"
+}
+
+fn is_address_separator(code: u32) -> bool {
+    if code == COMMA_CODE || code == SEMICOLON_CODE || code == LINE_FEED_CODE { return true }
+    code == EN_DASH_CODE || code == EM_DASH_CODE
+}
+
+fn split_at_separators(address: str) -> Vec<str> {
+    let codes = code_points(address)
+    let parts: Vec<str> = []
+    let part = ""
+    for index in 0..codes.len() {
+        if !is_address_separator(codes[index]) {
+            std.text.push_scalar(mut part, codes[index])
+            continue
+        }
+        parts.push(part.clone())
+        part = ""
+    }
+    parts.push(part)
+    parts
+}
+
+fn is_spaced_hyphen(codes: Vec<u32>, at: u64) -> bool {
+    if codes[at] != DASH_CODE { return false }
+    if at > 0 && is_script_space(codes[at - 1]) { return true }
+    at + 1 < codes.len() && is_script_space(codes[at + 1])
+}
+
+fn split_spaced_hyphens(text: str) -> Vec<str> {
+    let codes = code_points(text)
+    let parts: Vec<str> = []
+    let part = ""
+    for index in 0..codes.len() {
+        if !is_spaced_hyphen(codes, index) {
+            std.text.push_scalar(mut part, codes[index])
+            continue
+        }
+        parts.push(part.clone())
+        part = ""
+    }
+    parts.push(part)
+    parts
+}
+
+fn is_city_or_district(directory: Directory, readings: Vec<NameReading>) -> bool {
+    if find_units(directory, city_scope(), readings).len() > 0 { return true }
+    find_units(directory, district_scope(), readings).len() > 0
+}
+
+fn is_hyphenated_ward(directory: Directory, readings: Vec<NameReading>) -> bool {
+    for index in 0..readings.len() {
+        let folded = fold_name(directory.names, readings[index].name)
+        if directory.hyphenated.contains_str(folded) { return true }
+    }
+    false
+}
+
+fn is_whole_name(directory: Directory, text: str) -> bool {
+    let readings = read_division_name(directory.names, text)
+    is_city_or_district(directory, readings) || is_hyphenated_ward(directory, readings)
+}
+
+fn push_parts(mut parts: Vec<str>, found: Vec<str>) {
+    for index in 0..found.len() {
+        if trim_script_spaces(found[index]) != "" { parts.push(found[index].clone()) }
+    }
+}
+
+fn split_part(directory: Directory, part: str, mut parts: Vec<str>) {
+    if is_whole_name(directory, part) {
+        push_parts(mut parts, [part.clone()])
+        return
+    }
+    push_parts(mut parts, split_spaced_hyphens(part))
+}
+
+fn address_parts(directory: Directory, address: str) -> Vec<str> {
+    let separated = split_at_separators(drop_parentheses(address))
+    let parts: Vec<str> = []
+    for index in 0..separated.len() { split_part(directory, separated[index], mut parts) }
+    parts
+}
+
+fn has_unit_of_city(directory: Directory, units: Vec<u64>, city: str) -> bool {
+    for index in 0..units.len() {
+        if directory.units[units[index]].city == city { return true }
+    }
+    false
+}
+
+fn typed_readings(readings: Vec<NameReading>) -> Vec<NameReading> {
+    let typed: Vec<NameReading> = []
+    for index in 0..readings.len() {
+        if readings[index].level is .Some(_) { typed.push(readings[index].clone()) }
+    }
+    typed
+}
+
+fn is_local_division_of(directory: Directory, city: str, readings: Vec<NameReading>) -> bool {
+    let districts = find_units(directory, district_scope(), readings)
+    if has_unit_of_city(directory, districts, city) { return true }
+    let typed = typed_readings(readings)
+    if find_units(directory, ward_scope(city), typed).len() > 0 { return true }
+    find_units(directory, former_ward_scope(city), typed).len() > 0
+}
+
+fn is_city_reading(readings: Vec<NameReading>) -> bool {
+    for index in 0..readings.len() {
+        let .Some(level) = readings[index].level else { continue }
+        if level_rank(level) == level_rank(.City) { return true }
+    }
+    false
+}
+
+fn ends_with_city(directory: Directory, before: str, ending: str) -> bool {
+    let readings = read_division_name(directory.names, ending)
+    let cities = find_units(directory, city_scope(), readings)
+    if cities.len() == 0 { return false }
+    if is_city_reading(readings) { return true }
+    let city = directory.units[cities[0]].city.clone()
+    is_local_division_of(directory, city, read_division_name(directory.names, before))
+}
+
+fn split_trailing_city(directory: Directory, text: str) -> Vec<str> {
+    if is_whole_name(directory, text) { return [text.clone()] }
+    let words = words_of(text)
+    for index in 0..words.len() {
+        let before = join_words(words, 0, index)
+        let ending = join_words(words, index, words.len())
+        if ends_with_city(directory, before, ending) { return [before, ending] }
+    }
+    [text.clone()]
+}
+
+fn to_segment(directory: Directory, text: str) -> AddressSegment {
+    let written = clean_name(directory.names, text)
+    let readings = read_cleaned_name(directory.names, written)
+    let typed = typed_readings(readings)
+    AddressSegment {
+        written: written, readings: readings,
+        is_ward: typed.len() > 0 && all_levels(typed, .Ward),
+        is_below_city: typed.len() > 0 && !is_city_reading(typed)
+    }
+}
+
+fn all_levels(readings: Vec<NameReading>, level: DivisionLevel) -> bool {
+    for index in 0..readings.len() {
+        let .Some(found) = readings[index].level else { return false }
+        if level_rank(found) != level_rank(level) { return false }
+    }
+    true
+}
+
+fn push_segment(directory: Directory, text: str, mut segments: Vec<AddressSegment>) {
+    let segment = to_segment(directory, text)
+    if segment.readings.len() > 0 { segments.push(segment) }
+}
+
+fn read_address_segments(directory: Directory, address: str) -> Vec<AddressSegment> {
+    let parts = address_parts(directory, address)
+    if parts.len() == 0 { return [] }
+    let last = split_trailing_city(directory, parts[parts.len() - 1])
+    let segments: Vec<AddressSegment> = []
+    for index in 0..parts.len() - 1 { push_segment(directory, parts[index], mut segments) }
+    for index in 0..last.len() { push_segment(directory, last[index], mut segments) }
+    segments
+}
