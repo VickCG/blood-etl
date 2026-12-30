@@ -229,4 +229,3 @@ def cases(bundle, kind="entity"):
 def approve_period(bundle):
     quality = bundle["quality"]
     return decision("period", quality["authorization_fingerprint"], reasons=quality["reasons"])
-
