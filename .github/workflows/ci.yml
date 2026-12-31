@@ -26,10 +26,10 @@ jobs:
           mkdir "$RUNNER_TEMP/blood"
           tar -xzf "$archive" -C "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-      - name: Install PostgreSQL, DuckDB, PyArrow, strace and zstd
+      - name: Install PostgreSQL, DuckDB, PyArrow, strace, time and zstd
         run: |
           sudo apt-get update
-          sudo apt-get install -y strace zstd postgresql
+          sudo apt-get install -y strace time zstd postgresql
           echo "$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)" >> "$GITHUB_PATH"
           archive="$RUNNER_TEMP/duckdb.zip"
           curl -fsSL -o "$archive" "https://github.com/duckdb/duckdb/releases/download/v$DUCKDB_VERSION/duckdb_cli-linux-amd64.zip"
@@ -80,6 +80,7 @@ jobs:
       - run: python3 tests/processing_delivery_test.py ./blood-etl
       - run: python3 tests/processing_matching_test.py ./blood-etl
       - run: python3 tests/processing_policy_test.py ./blood-etl
+      - run: python3 tests/processing_memory_test.py ./blood-etl
       - run: python3 tests/delivery_recovery_test.py ./blood-etl
       - run: python3 tests/network_filter_test.py ./blood-etl
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
