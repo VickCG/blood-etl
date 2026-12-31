@@ -2,7 +2,7 @@
 
 `bundle` turns one immutable export of store records into a directory of JSONL parts and JSON reports that another program can verify before it loads anything. Blood ETL reads and writes files only here. It takes no database URL, driver setting or credential, and opens no connection. The program that consumes the delivery owns every database operation and every publication decision.
 
-This is an opt-in command of the development build. It does not change `run`, its manifests or its exit codes. A job of version 2 with a YAML [processing policy](processing-policy.md) is being built. Nothing it writes may be published yet.
+This is an experimental, opt-in command added in v0.1.0-alpha.3. It does not change `run`, its manifests or its exit codes. A job of version 2 with a YAML [processing policy](processing-policy.md) is being built. Nothing it writes may be published yet.
 
 ## Commands
 

@@ -17,10 +17,10 @@
 - **Restarts are safe.** A 2 GiB pipeline [interrupted 30 times](docs/recovery.md#release-v010-alpha1) produced byte-for-byte identical output.
 - **Bad rows do not stop the job.** Typed pipelines write them to reject files with a row number and error code, without their content.
 - **Fast on CSV.** [Faster than DuckDB 1.4.3](#performance) on three of five measured workloads, by up to 4.7×.
-- **Check before you load.** [File delivery](docs/file-exchange.md) reports quality, duplicates and changes for store records, with no network access. Experimental, in the development build.
+- **Check before you load.** [File delivery](docs/file-exchange.md) reports quality, duplicates and changes for store records, with no network access. Experimental, new in alpha.3.
 
 > [!NOTE]
-> Blood ETL is in alpha. Keep your source data and back up checkpoints before upgrading. Plan and checkpoint formats may change. The speed figures come from a development build and the recovery test from alpha.1. [Alpha.2 results](#alpha-2-benchmarks) cover the downloadable release.
+> Blood ETL is in alpha. Keep your source data and back up checkpoints before upgrading. Plan and checkpoint formats may change. The speed figures come from a development build and alpha.2, and the recovery test from alpha.1. None of them were measured on alpha.3.
 
 ## See it in 40 seconds
 
@@ -33,7 +33,7 @@ The clip shows the development build. It charts the three workloads where Blood 
 The release runs on Linux x86-64 with an x86-64-v3 CPU (Intel Haswell, AMD Excavator or newer) and glibc 2.38 or later, such as Ubuntu 24.04 or Debian 13. Blood and a compiler are not needed.
 
 ```sh
-version=v0.1.0-alpha.2
+version=v0.1.0-alpha.3
 name=blood-etl-$version-linux-x86_64-v3
 base=https://github.com/VickCG/blood-etl/releases/download/$version
 curl -fsSLO "$base/$name.tar.gz"
@@ -115,8 +115,6 @@ A YAML plan says which fields to keep, how to convert them and where to send eac
 | Add another month of data | [Refresh](docs/refresh.md) verifies the earlier files and output, then transforms only the new files. |
 | Track a long-running export | The JSON summary is on stdout. With `--progress`, stderr separates bytes processed from bytes committed. |
 
-Wide CSV selection, preview, progress reporting, monthly refresh and Word table export require a [source build](#build-from-source).
-
 ### Transformations
 
 | Transformation | Behaviour |
@@ -136,34 +134,34 @@ Null, empty string, zero and a missing field stay distinct. See [typed pipelines
 | --- | --- | --- |
 | CSV and JSONL files | nothing | `run PLAN` |
 | SQLite | nothing, it is built in | `sqlite-load`, `sqlite-load-columns`, `sqlite-export` |
-| PostgreSQL (tested with 16) | nothing in the development build. Alpha.2 needs `psql` | `pg-load`, `pg-load-columns`, `pg-export` |
+| PostgreSQL (tested with 16) | nothing. Alpha.2 needs `psql` | `pg-load`, `pg-load-columns`, `pg-export` |
 | Parquet | DuckDB CLI (tested with 1.4.3) | `parquet` |
-| Tables in Word `.docx` files, in the development build | nothing, it is built in | `docx-export` |
+| Tables in Word `.docx` files | nothing, it is built in | `docx-export` |
 
 Limits and recovery for each are in [connectors](docs/connectors.md).
 
 ## Commands
 
 <details>
-<summary>All commands. Those marked <b>dev</b> are newer than alpha.2.</summary>
+<summary>All commands. Those marked <b>new</b> were added after alpha.2.</summary>
 
 | Command | Action |
 | --- | --- |
 | `validate PLAN` | Check a plan without running it |
-| `preview PLAN` **dev** | Print a bounded sample of the output without writing anything |
-| `run PLAN` | Run or resume a pipeline or a job that loads a table. `--progress` **(dev)** reports on standard error |
-| `refresh PLAN` **dev** | [Add new monthly files](docs/refresh.md) to an export without redoing the old ones |
-| `check PLAN` **dev** | [Compare a job with its PostgreSQL table](docs/unified-pipeline.md#check-before-loading) without loading |
-| `verify PLAN` **dev** | [Reconcile loaded rows](docs/unified-pipeline.md#reconcile-after-loading) with the PostgreSQL table |
-| `pg-schema TABLE` **dev** | [Show the columns of a PostgreSQL table](docs/connectors.md#inspecting-a-table) |
+| `preview PLAN` **new** | Print a bounded sample of the output without writing anything |
+| `run PLAN` | Run or resume a pipeline or a job that loads a table. `--progress` **(new)** reports on standard error |
+| `refresh PLAN` **new** | [Add new monthly files](docs/refresh.md) to an export without redoing the old ones |
+| `check PLAN` **new** | [Compare a job with its PostgreSQL table](docs/unified-pipeline.md#check-before-loading) without loading |
+| `verify PLAN` **new** | [Reconcile loaded rows](docs/unified-pipeline.md#reconcile-after-loading) with the PostgreSQL table |
+| `pg-schema TABLE` **new** | [Show the columns of a PostgreSQL table](docs/connectors.md#inspecting-a-table) |
 | `inspect DIR` | Show the checkpoint of an output directory |
 | `run INPUT.jsonl DIR` | Run the [legacy fixed-schema runner](docs/legacy-runner.md) |
 | `sqlite-load FILE DB`, `sqlite-export DB DIR` | Transfer to and from SQLite |
 | `pg-load FILE TABLE`, `pg-export TABLE DIR` | Transfer to and from PostgreSQL |
 | `pg-load-columns FILE TABLE`, `sqlite-load-columns FILE DB TABLE` | Load JSONL into [table columns](docs/connectors.md#table-columns) |
 | `parquet FILE DIR` | Convert a JSONL file to Parquet |
-| `docx-export FILE DIR TABLE` **dev** | [Export a table of a Word document](docs/connectors.md#word-documents) to JSONL |
-| `bundle JOB`, `bundle-check JOB`, `bundle-preview JOB ROWS`, `bundle-status DIR`, `bundle-export DIR` **dev** | [Publish a verifiable delivery of store records](docs/file-exchange.md) with quality, duplicate and change reports. Files only, no database |
+| `docx-export FILE DIR TABLE` **new** | [Export a table of a Word document](docs/connectors.md#word-documents) to JSONL |
+| `bundle JOB`, `bundle-check JOB`, `bundle-preview JOB ROWS`, `bundle-status DIR`, `bundle-export DIR` **new** | [Publish a verifiable delivery of store records](docs/file-exchange.md) with quality, duplicate and change reports. Files only, no database |
 
 </details>
 
@@ -244,7 +242,7 @@ blood build --release -o blood-etl
 
 | Read this | To |
 | --- | --- |
-| [Quickstart](docs/quickstart.md) | Preview output with the development build before writing files |
+| [Quickstart](docs/quickstart.md) | Preview output before writing files |
 | [Typed pipelines](docs/typed-pipelines.md) and [string pipelines](docs/pipelines.md) | Write a plan |
 | [Database loads](docs/unified-pipeline.md) | Load, check and reconcile a table |
 | [Connectors](docs/connectors.md) | Use SQLite, PostgreSQL, Parquet and Word |
