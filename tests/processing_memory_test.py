@@ -13,8 +13,8 @@ from processing_data import applied, approve_period, build_period, empty_state, 
 BINARY = Path(sys.argv[1]).resolve()
 SMALL_ROWS = 20_000
 LARGE_ROWS = 80_000
-GROWTH_LIMIT_KIB = 32 * 1024
-PEAK_LIMIT_KIB = 512 * 1024
+GROWTH_LIMIT_KIB = 8 * 1024
+PEAK_LIMIT_KIB = 64 * 1024
 
 
 def shops(count):
