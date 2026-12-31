@@ -41,6 +41,8 @@ def refused_policies():
          edit(full, "on_conflict: hold", "on_conflict: first_wins")),
         (b"E_POLICY_VALUE: comparison.fields",
          edit(full, "division]", "name]")),
+        (b"E_POLICY_VALUE: matching.recovery",
+         edit(full, "action: suggest_only", "action: suggest_only\n  recovery: unknown-1")),
         (b"E_POLICY_VALUE: matching.action",
          edit(full, "action: suggest_only", "action: merge")),
         (b"E_POLICY_VALUE: matching.name_weight_bp",

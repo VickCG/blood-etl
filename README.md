@@ -163,7 +163,7 @@ Limits and recovery for each are in [connectors](docs/connectors.md).
 | `pg-load-columns FILE TABLE`, `sqlite-load-columns FILE DB TABLE` | Load JSONL into [table columns](docs/connectors.md#table-columns) |
 | `parquet FILE DIR` | Convert a JSONL file to Parquet |
 | `docx-export FILE DIR TABLE` **dev** | [Export a table of a Word document](docs/connectors.md#word-documents) to JSONL |
-| `bundle JOB`, `bundle-check JOB`, `bundle-preview JOB ROWS`, `bundle-status DIR` **dev** | [Publish a verifiable delivery of store records](docs/file-exchange.md) with quality, duplicate and change reports. Files only, no database |
+| `bundle JOB`, `bundle-check JOB`, `bundle-preview JOB ROWS`, `bundle-status DIR`, `bundle-export DIR` **dev** | [Publish a verifiable delivery of store records](docs/file-exchange.md) with quality, duplicate and change reports. Files only, no database |
 
 </details>
 

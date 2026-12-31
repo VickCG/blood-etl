@@ -12,7 +12,8 @@ fn is_policy_job(path: str) -> bool needs { std.sys.Fs } {
 }
 
 fn is_policy_command(arguments: Vec<str>) -> bool needs { std.sys.Fs } {
-    arguments[0] != "bundle-status" && is_policy_job(arguments[1])
+    let reads_attempt = arguments[0] == "bundle-status" || arguments[0] == "bundle-export"
+    !reads_attempt && is_policy_job(arguments[1])
 }
 
 fn read_policy_job(path: str)

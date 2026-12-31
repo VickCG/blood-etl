@@ -87,7 +87,7 @@ fn run_usage() -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("Table columns: pg-load-columns FILE TABLE | sqlite-load-columns FILE DB TABLE")
     std.sys.Stdio.eprintln("PostgreSQL: pg-schema TABLE | check PLAN | verify PLAN")
     std.sys.Stdio.eprintln("Word tables: docx-export FILE DIR TABLE")
-    std.sys.Stdio.eprintln("File delivery: bundle JOB [--progress] | bundle-check JOB | bundle-status DIR")
+    std.sys.Stdio.eprintln("File delivery: bundle JOB [--progress] | bundle-check JOB | bundle-status DIR | bundle-export DIR")
     std.sys.Stdio.eprintln("               bundle-preview JOB ROWS")
     std.sys.Stdio.eprintln("Usage: blood-etl validate PLAN | preview PLAN | run PLAN [--progress]")
     std.sys.Stdio.eprintln("       blood-etl refresh PLAN [--progress] | inspect DIR | run INPUT.jsonl DIR")

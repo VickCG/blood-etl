@@ -1,0 +1,27 @@
+namespace etl
+
+fn is_formula_text(text: str) -> bool {
+    if std.text.starts_with(text, "=") || std.text.starts_with(text, "+") { return true }
+    if std.text.starts_with(text, "-") || std.text.starts_with(text, "@") { return true }
+    std.text.starts_with(text, "\t") || std.text.starts_with(text, "\r")
+}
+
+fn csv_cell(text: str) -> str {
+    let shown = if is_formula_text(text) { "'$text" } else { text.clone() }
+    let doubled = std.text.join(std.text.split(shown, "\""), "\"\"")
+    "\"$doubled\""
+}
+
+test "cells are quoted and quotes are doubled" {
+    assert csv_cell("") == "\"\""
+    assert csv_cell("a,\"b\"\nc") == "\"a,\"\"b\"\"\nc\""
+}
+
+test "text a spreadsheet would run is kept as text" {
+    assert csv_cell("=1+1") == "\"'=1+1\""
+    assert csv_cell("+84") == "\"'+84\""
+    assert csv_cell("-2") == "\"'-2\""
+    assert csv_cell("@sum") == "\"'@sum\""
+    assert csv_cell("\tx") == "\"'\tx\""
+    assert csv_cell("a=b") == "\"a=b\""
+}

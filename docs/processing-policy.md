@@ -142,6 +142,10 @@ matching:
 
 Missing listed records are compared with new keys inside blocks of the same brand and area or the same house number and street. A block of more than 50 new records is not compared and is reported. The score is the weighted Jaccard similarity of name words and address words. A different house number or unit, points further apart than `far_meters`, close scores and one record matching several always need review. A comparison sends a key to review when its name and its address both change. With `matching` present it also does so when the new name shares no word with the old one. The weights add up to 10000 and `review_bp` does not exceed `suggest_bp`. A score reaches a threshold when it is equal or greater. The score is computed in binary floating point, so a pair whose exact value equals a threshold can fall just under it: weights 4000 and 6000, no shared name word and three of four address words give 0.44999999999999996, which stays below a `review_bp` of 4500. Equal scores are ordered by the new record ID. A match is only ever a suggestion: it changes no write intent.
 
+`recovery: candidate-recovery-1` in the `matching` section adds candidates that the two blocks miss. In each comma-separated part of the written address, the last of the words `cho`, `ngo`, `ngach`, `hem`, `kiet` and `ga`, compared without accents, starts an anchor: the next two words that do not begin with a digit. Records that share an anchor and a name word of at least two characters are compared. A pair that the standard blocks do not report as plausible is added as `review` with the reason `RECOVERED_CANDIDATE`, whatever its score, so it is never a suggestion. The candidates that the standard blocks report are unchanged.
+
+The 50 record limit applies to each anchor block and a skipped block is reported as `OVERSIZED_BLOCK`. A record with more than 32 anchor keys keeps the first 32 and is reported as `RECOVERY_KEY_LIMIT`. Each part is first read with the address `abbreviations` and `numbered_prefixes` of the policy, so `k: kiet` lets `k. Hoa Sữa` share an anchor with `kiệt Hoa Sữa`. No abbreviation is assumed: list one only where it has a single meaning in that source, because `k` can also stand for `khu` or `khối`. The reference rule has no such list. The same anchor in two cities collides, which a person has to settle. Without the member the section behaves as before.
+
 ### YAML subset
 
 One document with a map at its root. Duplicate keys, anchors, aliases, tags and decimal numbers are refused. Nothing includes another file, runs an expression or reads the environment or the network.
@@ -164,6 +168,7 @@ One document with a map at its root. Duplicate keys, anchors, aliases, tags and 
 | `bundle JOB` | Write a processing delivery, or resume it. Refuse with `E_UNSUPPORTED` when the policy has no `quality` |
 | `bundle JOB --development` | Write a held development delivery. Refused with `E_UNSUPPORTED` for a policy with `quality`. A version 1 job does not take this option |
 | `bundle-status DIR` | As in contract 1.0 |
+| `bundle-export DIR` | Write CSV copies of a published delivery for an analyst. See [CSV exports](#csv-exports) |
 
 ## Processing delivery
 
@@ -221,6 +226,24 @@ It exists to build and test readers of contract 2.0 for a policy that has no pro
 - `manifest.json` holds `contract_version` `2.0`, `producer`, the identity, `mode`, `rules_version`, `baseline_id`, `baseline_revision`, `decisions_revision`, the digests of job, input, policy, baseline and decisions, `references` with `table`, `revision` and `sha256`, `completion` and the three index files.
 
 A reader rejects another major version, a `completion` other than `complete` and a delivery whose `summary.json` does not name both streams. The baseline and decision files are fingerprinted and not read. [The examples](../examples/store-processing) are one populated, one with rejected rows and one empty delivery.
+
+## CSV exports
+
+`bundle-export DIR` verifies the delivery of the attempt `DIR` against its manifest and writes
+`exports/changes.csv`, `exports/review.csv`, `exports/rejected.csv` and `exports/index.json`. It prints
+the index: the manifest digest, then the path, bytes, rows and SHA-256 of each file. It does not change
+the delivery, and running it again writes the same bytes.
+
+- Rows keep the order of the delivery. A file without rows still has its header.
+- Every cell is quoted. Lines end with CRLF. The text is UTF-8 without a byte order mark.
+- A missing or `null` value is an empty cell, so a CSV cannot tell them from an empty string. Lists are
+  written as JSON.
+- A value that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so a
+  spreadsheet shows it as text. The JSONL streams keep the value as it was read.
+- A rejected row is listed by its position, evidence reference, code and field, never by its text.
+
+It exits 1 with `E_STATE` when there is no complete delivery or a file does not match its digest, and
+with `E_CONTRACT` for a delivery of contract 1.0.
 
 ## Refusals
 
