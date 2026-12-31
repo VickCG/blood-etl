@@ -6,6 +6,7 @@ const DELIVERY_REFUSAL_HINT: str = "hint: no delivery was published. See docs/fi
 
 fn is_delivery_command(command: str) -> bool {
     if command == "bundle" || command == "bundle-check" { return true }
+    if command == "bundle-export" { return true }
     command == "bundle-status" || command == "bundle-preview"
 }
 
@@ -68,6 +69,10 @@ fn dispatch_delivery(arguments: Vec<str>)
     } {
     let command = arguments[0].clone()
     let target = arguments[1].clone()
+    if command == "bundle-export" {
+        print_result(std.json.encode(export_delivery(target)?))?
+        return 0
+    }
     if command == "bundle" {
         if arguments.len() == 3 && arguments[2] == DEVELOPMENT_FLAG { return run_usage() }
         return publish_request(target, arguments.len() == 3)?

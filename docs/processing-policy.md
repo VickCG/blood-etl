@@ -168,6 +168,7 @@ One document with a map at its root. Duplicate keys, anchors, aliases, tags and 
 | `bundle JOB` | Write a processing delivery, or resume it. Refuse with `E_UNSUPPORTED` when the policy has no `quality` |
 | `bundle JOB --development` | Write a held development delivery. Refused with `E_UNSUPPORTED` for a policy with `quality`. A version 1 job does not take this option |
 | `bundle-status DIR` | As in contract 1.0 |
+| `bundle-export DIR` | Write CSV copies of a published delivery for an analyst. See [CSV exports](#csv-exports) |
 
 ## Processing delivery
 
@@ -225,6 +226,24 @@ It exists to build and test readers of contract 2.0 for a policy that has no pro
 - `manifest.json` holds `contract_version` `2.0`, `producer`, the identity, `mode`, `rules_version`, `baseline_id`, `baseline_revision`, `decisions_revision`, the digests of job, input, policy, baseline and decisions, `references` with `table`, `revision` and `sha256`, `completion` and the three index files.
 
 A reader rejects another major version, a `completion` other than `complete` and a delivery whose `summary.json` does not name both streams. The baseline and decision files are fingerprinted and not read. [The examples](../examples/store-processing) are one populated, one with rejected rows and one empty delivery.
+
+## CSV exports
+
+`bundle-export DIR` verifies the delivery of the attempt `DIR` against its manifest and writes
+`exports/changes.csv`, `exports/review.csv`, `exports/rejected.csv` and `exports/index.json`. It prints
+the index: the manifest digest, then the path, bytes, rows and SHA-256 of each file. It does not change
+the delivery, and running it again writes the same bytes.
+
+- Rows keep the order of the delivery. A file without rows still has its header.
+- Every cell is quoted. Lines end with CRLF. The text is UTF-8 without a byte order mark.
+- A missing or `null` value is an empty cell, so a CSV cannot tell them from an empty string. Lists are
+  written as JSON.
+- A value that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so a
+  spreadsheet shows it as text. The JSONL streams keep the value as it was read.
+- A rejected row is listed by its position, evidence reference, code and field, never by its text.
+
+It exits 1 with `E_STATE` when there is no complete delivery or a file does not match its digest, and
+with `E_CONTRACT` for a delivery of contract 1.0.
 
 ## Refusals
 
