@@ -1,6 +1,6 @@
 # Processing policy (job version 2, in development)
 
-A version 2 job describes how to process a store snapshot with a reviewed YAML file instead of the JSON plan of [contract 1.0](file-exchange.md). A policy with `quality` and `comparison` produces a [processing delivery](#processing-delivery): a quality verdict, keyed changes, review cases and, when the period passes, explicit write intents. The engine never writes to a database. A policy without those two sections can only produce a [held development delivery](#development-delivery). The contract is not released and may still change. Version 1 jobs, plans and deliveries are unchanged. An earlier release refuses a version 2 job with `E_PLAN`.
+A version 2 job describes how to process a store snapshot with a reviewed YAML file instead of the JSON plan of [contract 1.0](file-exchange.md). A policy with `quality` and `comparison` produces a [processing delivery](#processing-delivery): a quality verdict, keyed changes, review cases and, when the period passes, explicit write intents. The engine never writes to a database. A policy without those two sections can only produce a [held development delivery](#development-delivery). The contract is experimental and may still change. Version 1 jobs, plans and deliveries are unchanged. An earlier release refuses a version 2 job with `E_PLAN`.
 
 ## Job
 

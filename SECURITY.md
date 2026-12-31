@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | --- | --- |
-| 0.1.0-alpha.1 | Yes, until the next alpha |
-| Earlier commits | No |
+| 0.1.0-alpha.3 | Yes, until the next alpha |
+| Earlier releases and commits | No |
 
 This is alpha software. Fixes go to the `main` branch and ship in the next release. They are not backported.
 

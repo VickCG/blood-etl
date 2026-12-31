@@ -131,7 +131,7 @@ Run `python3 tests/sqlite_columns_test.py ./blood-etl` to check SQLite loads wit
 
 ## Word documents
 
-`blood-etl docx-export FILE DIR TABLE` writes one table of a `.docx` file to `DIR/table-TABLE.jsonl`. It needs no other program and no network. The command is not part of v0.1.0-alpha.2, so build from source.
+`blood-etl docx-export FILE DIR TABLE` writes one table of a `.docx` file to `DIR/table-TABLE.jsonl`. It needs no other program and no network. The command was added in v0.1.0-alpha.3.
 
 ```sh
 mkdir tables
