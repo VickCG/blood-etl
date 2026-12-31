@@ -6,6 +6,7 @@ Notable changes to this project.
 
 ### Added
 
+- The `matching` section of a processing policy takes `recovery: candidate-recovery-1`, which also compares records that share a market or alley anchor and a name word. Added pairs always need a person. See [matching](docs/processing-policy.md#matching).
 - `bundle JOB` publishes an immutable delivery of store records: candidates, rejects, duplicates, changes against a previous snapshot, review cases, a quality report and a manifest written last. `bundle-check`, `bundle-preview` and `bundle-status` inspect a job without publishing. See [file delivery](docs/file-exchange.md).
 - In development: `bundle-export DIR` writes the changes, review cases and rejects of a version 2 delivery as CSV files with their digests. See [CSV exports](docs/processing-policy.md#csv-exports).
 - An optional [MCP server](mcp/README.md) runs registered delivery jobs over stdio.

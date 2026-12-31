@@ -1,0 +1,70 @@
+namespace etl
+
+const ANCHOR_WORDS: u64 = 2
+const MIN_ANCHOR_NAME_BYTES: u64 = 2
+const MAX_ANCHOR_KEYS: u64 = 32
+
+pub struct AnchorKeys {
+    pub keys: Vec<str>
+    pub seen: Map<str, bool>
+    pub is_truncated: bool
+}
+
+fn is_place_word(word: str) -> bool {
+    match word.clone() {
+        "cho" | "ngo" | "ngach" | "hem" | "kiet" | "ga" => true,
+        _ => false,
+    }
+}
+
+fn starts_with_digit(word: str) -> bool {
+    std.text.is_ascii_digit(std.text.byte(word, 0))
+}
+
+fn after_last_place(words: Vec<str>) -> u64 {
+    let start: u64 = 0
+    for index in 0..words.len() {
+        if is_place_word(words[index]) { start = index + 1 }
+    }
+    start
+}
+
+fn anchor_of(matcher: Matcher, segment: str) -> str {
+    let words = address_words(matcher, segment)
+    let start = after_last_place(words)
+    if start == 0 { return "" }
+
+    let named: Vec<str> = []
+    for index in start..words.len() {
+        if named.len() >= ANCHOR_WORDS { break }
+        if !starts_with_digit(words[index]) { named.push(words[index].clone()) }
+    }
+    join_words(named, 0, named.len())
+}
+
+fn push_anchor_key(mut found: AnchorKeys, key: str) {
+    if found.seen.contains_str(key) { return }
+    if found.keys.len() >= MAX_ANCHOR_KEYS {
+        found.is_truncated = true
+        return
+    }
+    found.seen.insert(key.clone(), true)
+    found.keys.push(key.clone())
+}
+
+fn push_anchor_keys(mut found: AnchorKeys, anchor: str, name_words: Vec<str>) {
+    for index in 0..name_words.len() {
+        if std.text.len(name_words[index]) < MIN_ANCHOR_NAME_BYTES { continue }
+        push_anchor_key(mut found, "$ANCHOR_BLOCK_PREFIX$anchor:${name_words[index]}")
+    }
+}
+
+fn anchor_keys(matcher: Matcher, features: MatchFeatures) -> AnchorKeys {
+    let segments = std.text.split(features.address, ",")
+    let found = AnchorKeys { keys: [], seen: std.Map.new(), is_truncated: false }
+    for index in 0..segments.len() {
+        let anchor = anchor_of(matcher, segments[index])
+        if anchor != "" { push_anchor_keys(mut found, anchor, features.name_words) }
+    }
+    found
+}

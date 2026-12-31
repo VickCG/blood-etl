@@ -18,6 +18,7 @@ Apply to every change. The repository follows GitHub Flow: `main` is the only lo
 - The summary is imperative, starts in lower case, has no final period and keeps the whole subject within 72 characters.
 - Use the body to explain why.
 - Mark an incompatible change to CLI exit codes, stdout JSON, configuration or checkpoint formats with `!` before the colon and a `BREAKING CHANGE:` footer.
+- Commits and pull requests appear only under the Git identity of the person who owns the work. Do not add an AI tool as author or co-author (`Co-Authored-By`), and add no "Generated with" line to a commit message or pull request description. This also applies to the squash commit message.
 
 ## Pull requests
 
