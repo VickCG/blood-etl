@@ -11,6 +11,22 @@ export const ENGINE = process.env['BLOOD_ETL_BINARY'];
 const PACKAGE = resolve(import.meta.dirname, '..', '..');
 const EXAMPLES = resolve(PACKAGE, '..', 'examples', 'store-delivery');
 const MAIN = join(PACKAGE, 'dist', 'src', 'main.js');
+export const PROCESSING_RUN = 'example-processing';
+const PROCESSING = resolve(PACKAGE, '..', 'examples', 'store-processing', 'populated');
+const RULES = `quality:
+  max_decline_percent: 20
+  max_reject_percent: 1
+  min_gps_percent: null
+  minimum_retained_percent: 50
+  minimum_first_records: null
+  hold_if_all_gps_lost: true
+comparison:
+  key: sourceRecordId
+  fields: [countryCode, name, address, latitude, longitude, division]
+  on_missing: propose_unlist
+  on_conflict: hold
+  on_missing_location: retain_and_hide_if_address_changed
+`;
 const POLL_MS = 100;
 const POLL_LIMIT = 200;
 
@@ -49,6 +65,26 @@ export class Workspace {
     }
     await workspace.writeEngine();
     return workspace;
+  }
+
+  async addProcessingJob(name: string): Promise<string> {
+    const directory = join(this.root, name);
+    await mkdir(directory, { recursive: true });
+    await cp(join(PROCESSING, 'input'), join(directory, 'input'), { recursive: true });
+    const policy = `${await readFile(join(directory, 'input', 'policy.yaml'), 'utf8')}${RULES}`;
+    await writeFile(join(directory, 'input', 'policy.yaml'), policy);
+    const example = await readFile(join(PROCESSING, 'job.json'), 'utf8');
+    const text = JSON.stringify({
+      ...(JSON.parse(example) as Fields),
+      directory,
+      run_id: PROCESSING_RUN,
+      policy: { path: 'input/policy.yaml', bytes: Buffer.byteLength(policy), sha256: digest(policy) },
+      baseline: null,
+      decisions: null,
+      references: [],
+    });
+    await writeFile(join(directory, 'job.json'), text);
+    return digest(text);
   }
 
   directory(example: string): string {

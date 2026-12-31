@@ -4,6 +4,12 @@ A local MCP server over stdio that runs registered [Blood ETL file delivery](../
 
 The executable does not depend on this package. The same job runs with `blood-etl bundle job.json`, and both take the same lock.
 
+## Job versions
+
+A version 1 job and a [version 2 job](../docs/processing-policy.md) run through the same seven tools.
+A version 2 run reports committed bytes but no processed bytes. A version 2 job whose policy has no
+`quality` section has the `preview` feature only, and its run ends as `failed` with `E_UNSUPPORTED`.
+
 ## Requirements
 
 - Linux x86-64 with a `blood-etl` build that has the `bundle` commands.
