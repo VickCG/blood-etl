@@ -1,0 +1,114 @@
+{
+  "version": "candidate-recovery-1",
+  "prior": [
+    {
+      "id": "A01",
+      "name": "Trà Lành",
+      "address": "Gian 5 chợ Cầu Đá, Phường Một"
+    },
+    {
+      "id": "A02",
+      "name": "Mây Trắng Coffee",
+      "address": "12 ngõ Hoa Sữa, Phường Hai"
+    },
+    {
+      "id": "A03",
+      "name": "Bánh Nắng",
+      "address": "7 hẻm Giếng Ngọc, Phường Ba"
+    },
+    {
+      "id": "A04",
+      "name": "Sương Mai",
+      "address": "20 đường Sông Hồng, Phường Bốn"
+    },
+    {
+      "id": "A05",
+      "name": "Kem Đồi",
+      "address": "Kiosk 3 ga Bến Xanh, Phường Năm"
+    }
+  ],
+  "current": [
+    {
+      "id": "B01",
+      "name": "Quán Trà Lành",
+      "address": "chợ Cầu Đá, Phường Sáu"
+    },
+    {
+      "id": "B02",
+      "name": "Coffee Mây Trắng",
+      "address": "ngách 4 ngõ Hoa Sữa, Phường Bảy"
+    },
+    {
+      "id": "B03",
+      "name": "Phở Gió",
+      "address": "7 hẻm Giếng Ngọc, Phường Ba"
+    },
+    {
+      "id": "B04",
+      "name": "Bánh Nắng",
+      "address": "7 hẻm Giếng Đá, Phường Ba"
+    },
+    {
+      "id": "B05",
+      "name": "Sương Mai",
+      "address": "20 đường Sông Hồng, Phường Bốn"
+    },
+    {
+      "id": "B06",
+      "name": "Đồi Kem Tươi",
+      "address": "Kiosk 9 ga Bến Xanh, Phường Tám"
+    }
+  ],
+  "default_pairs": [
+    {
+      "left": "A03",
+      "right": "B04",
+      "outcome": "review",
+      "reasons": [
+        "ONE_TO_MANY"
+      ]
+    },
+    {
+      "left": "A03",
+      "right": "B03",
+      "outcome": "review",
+      "reasons": [
+        "ONE_TO_MANY"
+      ]
+    },
+    {
+      "left": "A04",
+      "right": "B05",
+      "outcome": "suggest",
+      "reasons": []
+    }
+  ],
+  "recovered_pairs": [
+    {
+      "left": "A01",
+      "right": "B01",
+      "outcome": "review",
+      "reasons": [
+        "DIFFERENT_UNIT",
+        "RECOVERED_CANDIDATE"
+      ]
+    },
+    {
+      "left": "A02",
+      "right": "B02",
+      "outcome": "review",
+      "reasons": [
+        "RECOVERED_CANDIDATE"
+      ]
+    },
+    {
+      "left": "A05",
+      "right": "B06",
+      "outcome": "review",
+      "reasons": [
+        "DIFFERENT_UNIT",
+        "RECOVERED_CANDIDATE"
+      ]
+    }
+  ]
+}

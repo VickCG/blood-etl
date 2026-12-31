@@ -73,10 +73,17 @@ fn check_weights(rules: MatchingRules) fails { PolicyRefused } {
     }
 }
 
+fn parse_recovery(node: std.json.DocNode) -> str fails { PolicyRefused } {
+    if node.get("recovery") is .None { return "" }
+    let version = policy_text(node, "recovery", "matching.recovery")?
+    if version != RECOVERY_VERSION { fail refuse_policy("E_POLICY_VALUE", "matching.recovery") }
+    version
+}
+
 fn parse_matching(node: std.json.DocNode) -> MatchingRules fails { PolicyRefused } {
     require_allowed_keys(node, [
         "name_weight_bp", "address_weight_bp", "suggest_bp", "review_bp", "close_margin_bp",
-        "far_meters", "action", "address"
+        "far_meters", "action", "address", "recovery"
     ], "matching")?
     if policy_text(node, "action", "matching.action")? != "suggest_only" {
         fail refuse_policy("E_POLICY_VALUE", "matching.action")
@@ -88,6 +95,7 @@ fn parse_matching(node: std.json.DocNode) -> MatchingRules fails { PolicyRefused
         review_bp: matching_number(node, "review_bp", MAX_BASIS_POINTS)?,
         close_margin_bp: matching_number(node, "close_margin_bp", MAX_BASIS_POINTS)?,
         far_meters: matching_number(node, "far_meters", MAX_FAR_METERS)?,
+        recovery: parse_recovery(node)?,
         address: parse_address_rules(policy_member(node, "address", "matching.address")?)?
     }
     check_weights(rules)?

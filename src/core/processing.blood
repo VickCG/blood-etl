@@ -4,6 +4,8 @@ const MAX_BASIS_POINTS: u64 = 10_000
 const MAX_FAR_METERS: u64 = 100_000
 const MAX_REVIEW_CASES: u64 = 10_000
 const MAX_MATCH_BLOCK: u64 = 50
+const RECOVERY_VERSION: str = "candidate-recovery-1"
+const ANCHOR_BLOCK_PREFIX: str = "anchor:"
 const MAX_DECISION_INDEX_BYTES: u64 = 16_777_216
 const MAX_ADDRESS_WORDS: u64 = 64
 
@@ -37,6 +39,7 @@ pub struct MatchingRules {
     pub review_bp: u64
     pub close_margin_bp: u64
     pub far_meters: u64
+    pub recovery: str
     pub address: AddressRules
 }
 
