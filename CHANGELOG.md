@@ -4,6 +4,10 @@ Notable changes to this project.
 
 ## Unreleased
 
+### Changed
+
+- blood-etl is built with Blood 0.0.30, and its packages come from that release. Building from source needs that version.
+
 ## 0.1.0-alpha.3 - 2026-12-31
 
 ### Added

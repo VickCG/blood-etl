@@ -4,7 +4,7 @@ Contributions are covered by the [Apache License 2.0](LICENSE). Open pull reques
 
 ## Set up
 
-Build on Linux x86-64 with Blood 0.0.28 and Clang 16 or later. On other systems, use a Linux virtual machine. Python 3.11 or later runs the checks and integration tests. It is not needed by the executable.
+Build on Linux x86-64 with Blood 0.0.30 and Clang 16 or later. On other systems, use a Linux virtual machine. Python 3.11 or later runs the checks and integration tests. It is not needed by the executable.
 
 ```sh
 blood pkg fetch
