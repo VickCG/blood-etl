@@ -1,18 +1,18 @@
 # Database, Parquet and Word connectors
 
-Experimental Linux commands for Blood 0.0.28. SQLite and the PostgreSQL client are built into the executable through the official bsqlite and pg packages. Only the Parquet command needs a client, DuckDB, on a trusted PATH. The executable launches it directly with an argument vector. No shell or Python is needed at runtime. File-only plans remain independent of these tools.
+Experimental Linux commands for Blood 0.0.30. SQLite and the PostgreSQL client are built into the executable through the official bsqlite and pg packages. Only the Parquet command needs a client, DuckDB, on a trusted PATH. The executable launches it directly with an argument vector. No shell or Python is needed at runtime. File-only plans remain independent of these tools.
 
 | Command | Engine or external client tested | Result |
 | --- | --- | --- |
-| blood-etl pg-export TABLE DIR | built-in pg, Blood v0.0.28, PostgreSQL 16.16 | Read-only PostgreSQL snapshot or next delta |
-| blood-etl pg-load FILE TABLE | built-in pg, Blood v0.0.28, PostgreSQL 16.16 | Transactional JSONB upsert |
-| blood-etl sqlite-load FILE DB | built-in bsqlite, Blood v0.0.28 | Transactional upsert into etl_rows |
-| blood-etl sqlite-export DB DIR | built-in bsqlite, Blood v0.0.28 | Read-only export of etl_rows |
-| blood-etl pg-load-columns FILE TABLE | built-in pg, Blood v0.0.28, PostgreSQL 16.16 | Transactional upsert into [table columns](#table-columns) |
-| blood-etl sqlite-load-columns FILE DB TABLE | built-in bsqlite, Blood v0.0.28 | Transactional upsert into [table columns](#table-columns) |
+| blood-etl pg-export TABLE DIR | built-in pg, Blood v0.0.30, PostgreSQL 16.16 | Read-only PostgreSQL snapshot or next delta |
+| blood-etl pg-load FILE TABLE | built-in pg, Blood v0.0.30, PostgreSQL 16.16 | Transactional JSONB upsert |
+| blood-etl sqlite-load FILE DB | built-in bsqlite, Blood v0.0.30 | Transactional upsert into etl_rows |
+| blood-etl sqlite-export DB DIR | built-in bsqlite, Blood v0.0.30 | Read-only export of etl_rows |
+| blood-etl pg-load-columns FILE TABLE | built-in pg, Blood v0.0.30, PostgreSQL 16.16 | Transactional upsert into [table columns](#table-columns) |
+| blood-etl sqlite-load-columns FILE DB TABLE | built-in bsqlite, Blood v0.0.30 | Transactional upsert into [table columns](#table-columns) |
 | blood-etl pg-schema TABLE | built-in pg | [Columns of a table](#inspecting-a-table) as JSON |
 | blood-etl parquet FILE DIR | DuckDB CLI 1.4.3 | Zstandard-compressed rows.parquet |
-| blood-etl docx-export FILE DIR TABLE | built-in zip and xml, Blood v0.0.28 | One table of a [Word document](#word-documents) as JSONL |
+| blood-etl docx-export FILE DIR TABLE | built-in zip and xml, Blood v0.0.30 | One table of a [Word document](#word-documents) as JSONL |
 
 ## Local example
 

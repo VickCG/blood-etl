@@ -2,11 +2,11 @@
 
 A static page for Blood ETL, rendered by a Blood program. It is a package of its own: the command line tool does not build it, depend on it or ship it.
 
-Colors come from the shared Blood UI tokens (`ui.tokens`) and the markup from the official `html` package, both locked to Blood 0.0.28 in `package.lock`. The browser gets plain HTML, one stylesheet and a small script for the tabs and copy buttons. The page stays readable without the script.
+Colors come from the shared Blood UI tokens (`ui.tokens`) and the markup from the official `html` package, both locked to Blood 0.0.30 in `package.lock`. The browser gets plain HTML, one stylesheet and a small script for the tabs and copy buttons. The page stays readable without the script.
 
 ## Build and preview
 
-Needs Blood 0.0.28 and Clang 16 or later on Linux x86-64. Set `BLOOD` if the compiler is not on `PATH`. Run from the repository root.
+Needs Blood 0.0.30 and Clang 16 or later on Linux x86-64. Set `BLOOD` if the compiler is not on `PATH`. Run from the repository root.
 
 ```sh
 site/build.sh

@@ -2,7 +2,7 @@
 
 For configurable CSV and JSONL jobs, see [configured pipelines](pipelines.md). The instructions below use version 1 manifests.
 
-Linux x86-64, Blood 0.0.28. The csv, yaml and bsqlite packages are pinned in package.lock, and `blood pkg fetch` downloads them once on a new machine, which needs network access. From the repository root, build and run the tests with a disposable executable outside the source tree.
+Linux x86-64, Blood 0.0.30. The csv, yaml and bsqlite packages are pinned in package.lock, and `blood pkg fetch` downloads them once on a new machine, which needs network access. From the repository root, build and run the tests with a disposable executable outside the source tree.
 
 ```sh
 work=$(mktemp -d)
