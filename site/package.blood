@@ -1,7 +1,7 @@
 Package {
     name: "site"
     entry: "site.main"
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     deps: [
         Dep { name: "html", source: .Blood, caps: [] }
         Dep { name: "ui.tokens", source: .Blood, caps: [] }

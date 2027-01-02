@@ -23,9 +23,10 @@ fn convert_yaml(content: str, limits: ConfigLimits)
     let options = yaml.Options {
         max_depth: MAX_CONFIG_DEPTH, max_nodes: MAX_CONFIG_NODES,
         max_input_bytes: limits.input_bytes, max_decoded_bytes: limits.input_bytes,
-        allow_duplicate_keys: false, validate_aliases: true
+        allow_duplicate_keys: false, validate_aliases: true,
+        documents: .Stream
     }
-    let document = yaml.Doc.parse_with(content, options)?
+    let document = yaml.Doc.parse(content, options)?
     if document.doc_count() != 1 { fail InvalidPlan {} }
 
     if document.root_id() is .Some(root) && document.kind(root) is .Map {

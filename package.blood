@@ -1,7 +1,7 @@
 Package {
     name: "etl"
     entry: "etl.main"
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     ffi: .Some {
         value: Ffi {
             symbols: ["blood_etl_deny_network"]
